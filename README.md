@@ -1,6 +1,6 @@
 # Dropcut
 
-Paste a website link and get a 1080x1920 Instagram reel, cut to a song.
+Paste a website link, or drop in photos and video clips, and get a 1080x1920 Instagram reel, cut to a song.
 
     npm install
     npm run dev      # http://localhost:5230
@@ -9,13 +9,32 @@ Needs Google Chrome installed. Films and saved reels are kept in `library/`.
 
 It films the whole page top to bottom, one fully drawn frame at a time, then offers four cuts: three short ones with different hooks, and a longer one. After the hook, every cut is one unbroken scroll from top to bottom.
 
-A long site is filmed for longer and split into parts at its own scene changes, so no reel has to rush. Each part has its own opening and ending, and the song carries on between them.
+A reel runs up to 59 seconds with its opening and ending. A site that needs longer is split into parts at its own scene changes, so no reel has to rush. Each part has its own opening and ending, and the song carries on between them.
+
+Photo reels are 15 seconds unless you choose otherwise. Photos change on the beat, with nine transitions. Video clips play in between, without their own sound, and the first 15 seconds of each are kept. Any photo can carry its own words, kept clear of the subject unless you drag them somewhere else. Sets of ten or more open on rolling film, and some of the photos share a pile of prints, strips of film or a wall so they all get seen. Photos are resized and stripped of location data before they are kept.
+
+Both kinds of reel can use:
+
+- **Themes**: 90s camcorder, concert ticket, scrapbook or album booklet, each with its own opening, ending, fonts and transitions.
+- **Lyrics**: paste the lines, then tap along once to time them.
+- **Loop**: the last scene carries on under the first words, so the reel repeats with no visible join.
+
+Photos with a similar shape or colour in them are lined up and cut together.
+
+The editor fits phone screens, but `npm run dev` only answers this computer.
 
 | File | What to change there |
 |---|---|
 | `lib/hooks.ts` | Opening and closing lines for each kind of site |
 | `lib/director.ts` | How fast the scroll moves, and which scenes it slows down for |
 | `lib/parts.ts` | When a site becomes several reels, and where it is split |
+| `lib/photos.ts` | Photo reels: opening lines, how long each photo stays, which transitions are mixed |
+| `lib/darkroom.ts` | The photo transitions themselves, and how photos drift |
+| `lib/table.ts` | The pile, film strips and wall for big sets |
+| `lib/themes.ts` | The themes: cards, frames, fonts and transitions |
+| `lib/match.ts` | How alike two photos must be for a match cut, and how they are lined up |
+| `lib/lyrics.ts` | Where lyric lines go and how long they stay |
+| `lib/clip.ts` | How video clips are read, and their longest length |
 | `lib/render.ts` | Colour looks, effects, text style and motion |
 | `lib/tune.ts` | The fine-tuning sliders and their starting values |
 | `lib/lettering.ts` | Fonts, and how "Automatic" picks a text style |

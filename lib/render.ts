@@ -1,10 +1,13 @@
 import gsap from "gsap";
 import { CustomEase } from "gsap/CustomEase";
 import { frameAt, type Plan, type Text } from "./director.ts";
+import { Darkroom, PRINT } from "./darkroom.ts";
+import { clipAt, LOOP, picturesFor, slidesAt } from "./photos.ts";
+import { dress, dressed, tapeNoise, THEME, type ThemeId } from "./themes.ts";
 import { Stage3D } from "./stage3d.ts";
 import { backdrop, cased, face, type Lettering, type Letterings } from "./lettering.ts";
 import type { PageMark, Tune } from "./tune.ts";
-import { FPS } from "./types.ts";
+import { clipUrl, FPS, frameUrl, smallUrl, type Photo } from "./types.ts";
 
 export type VibeId = "cinema" | "dream" | "night" | "clean";
 export const VIBES: { id: VibeId; name: string; about: string }[] = [
@@ -21,7 +24,7 @@ const GRADE: Record<VibeId, number[]> = {
   clean: [0, 1, 0, 0, 0, 0, 0],
 };
 const LINK = `600 1px "Archivo Variable"`;
-export type Style = { vibe: VibeId; tune: Tune; mark: PageMark; text: Letterings };
+export type Style = { vibe: VibeId; tune: Tune; mark: PageMark; text: Letterings; photos?: Photo[] };
 
 gsap.registerPlugin(CustomEase);
 /** Drawn by hand: a slight overshoot, then it settles. */
@@ -33,12 +36,13 @@ out vec2 v; void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); v=p; gl_
 const FRAG = `#version 300 es
 precision highp float; in vec2 v; out vec4 o;
 uniform sampler2D a; uniform float zoom,push,split,flash,dim,seed,gain,rot,shape; uniform vec2 shift;
-uniform float contrast,sat,warm,lift,glow,grain,vig;
+uniform float contrast,sat,warm,lift,glow,grain,vig,tape;
 float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 vec3 at(vec2 p){ p=1.-abs(1.-mod(p,2.)); return texture(a,p).rgb; }
 vec3 look(vec2 p){ if(split<.0005) return at(p); vec2 d=(p-.5)*split; return vec3(at(p+d).r,at(p).g,at(p-d).b); }
 void main(){
   vec2 p=vec2(v.x,1.-v.y); p=(p-.5)*vec2(shape,1.); p=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*p/vec2(shape,1.)/zoom+.5+shift; vec3 c;
+  float roll=0.; if(tape>0.){ float line=floor(p.y*480.), band=fract(p.y*.9+seed*.137); roll=smoothstep(.93,1.,band)*max(tape-.35,0.); p.x+=(hash(vec2(line,seed))-.5)*.0032*tape+roll*(.03+.05*hash(vec2(line*.3,seed)))+smoothstep(.975,1.,p.y)*.05*hash(vec2(line,seed)); }
   if(push>.002){ c=vec3(0); float j=hash(gl_FragCoord.xy+seed);
     for(int i=0;i<14;i++){ float k=(float(i)+j)/14.-.5; vec2 q=(p-.5)*(1.-push*(k+.5))+.5; c+=look(q); } c/=14.; }
   else c=look(p);
@@ -47,6 +51,9 @@ void main(){
   c=mix(c,c*c*(3.-2.*c),contrast); c+=mix(vec3(-warm*.6,warm*.1,warm),vec3(warm,warm*.25,-warm*.7),smoothstep(.15,.8,y))*.7;
   c=c*(1.-lift)+lift; vec2 e=(v-.5)*vec2(.8,1.); c*=1.-vig*smoothstep(.12,.52,dot(e,e)*1.6);
   c=mix(c,vec3(1.,.97,.92),flash)*(1.-dim); c+=(hash(gl_FragCoord.xy*.7+seed)-.5)*grain*(1.-dim*.7);
+  if(tape>0.){ // the colour lags behind the light, the way it did on tape
+    vec3 s=vec3(0); for(int i=0;i<5;i++) s+=look(p+vec2(.0035*float(i)-.001,0.)); s/=5.; float y0=dot(c,vec3(.3,.59,.11)), y1=dot(s,vec3(.3,.59,.11)); c=mix(c,vec3(y0*.94+.03)+(s-y1)*1.12,.85);
+    c*=.93+.07*sin(v.y*480.*6.2831); c+=(hash(vec2(floor(p.y*480.),floor(p.x*90.)+seed))-.5)*.05*tape; float speck=step(1.-.05*max(tape-.5,0.)-roll*.25,hash(vec2(floor(p.x*70.),floor(p.y*480.)+seed*3.))); c=mix(c,vec3(.92),speck*.75); }
   o=vec4(c,1);
 }`;
 
@@ -85,10 +92,12 @@ export class Renderer {
     this.grade = program(FRAG); this.copy = program(COPY); gl.bindVertexArray(gl.createVertexArray()); gl.viewport(0, 0, w, h); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     for (let i = 0; i < gl.getProgramParameter(this.grade, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(this.grade, i)!.name; this.u[n] = gl.getUniformLocation(this.grade, n); }
     this.part = gl.getUniformLocation(this.copy, "part");
+    this.makeRoom = () => new Darkroom(gl, program(PRINT));
     const texture = (min: number) => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, min); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
     this.one = texture(gl.LINEAR); this.sum = texture(gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     this.fbo = gl.createFramebuffer()!; gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sum, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
+  private room: Darkroom | null = null; private makeRoom: () => Darkroom;
   private back = "#000000"; private look!: Lettering; private exposed = false; private stage: Stage3D | null = null; private veil = document.createElement("canvas"); private tiny = document.createElement("canvas");
   dispose() { this.stage?.dispose(); this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
   /** Averages several filmed frames into one picture. This is what gives fast scrolling its motion blur. */
@@ -98,37 +107,57 @@ export class Renderer {
     gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, this.sum); gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade);
   }
 
+  /** The same, for photos: the one on screen and any change under way. */
+  private lay(plan: Plan, t: number, blur: number, pic: (n: number) => ImageBitmap | null, photos: Photo[]) {
+    const { gl } = this; this.room ??= this.makeRoom(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); const ok = this.room.draw(plan, t, blur, pic, photos, this.w, this.h); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sum); if (ok) gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade); return ok;
+  }
+
   /** Draws the reel at time t. `pic` returns a filmed frame, or null if it isn't loaded. */
-  draw(plan: Plan, { vibe, tune, mark, text }: Style, t: number, pic: (n: number) => ImageBitmap | null, detail = 6) {
-    const { ctx, w, h, gl, u } = this, now = frameAt(plan, t), end = t - plan.endingAt; ctx.globalAlpha = 1; ctx.filter = "none"; this.back = backdrop(end < 0 ? text.opening : text.ending, plan.type, plan.cut); this.kind = plan.type; this.look = end < 0 ? text.opening : text.ending; ctx.fillStyle = now || t < plan.drop ? this.back : "#000"; ctx.fillRect(0, 0, w, h);
+  draw(plan: Plan, style: Style, t: number, pic: (n: number) => ImageBitmap | null, detail = 6) {
+    const { ctx, w, h } = this, { mark, text } = style, theme = plan.theme, left = 1 - t / LOOP;
+    if (plan.loop && left > 0 && t >= 0) {
+      // The end of the reel is still showing when it starts again, and fades out from under the first words.
+      this.paint(plan, style, plan.duration + t, pic, detail); if (this.last.width !== w) { this.last.width = w; this.last.height = h; } this.last.getContext("2d")!.drawImage(this.canvas, 0, 0);
+      this.paint(plan, style, t, pic, detail); ctx.globalAlpha = left * left * (3 - 2 * left); ctx.drawImage(this.last, 0, 0); ctx.globalAlpha = 1;
+    } else this.paint(plan, style, t, pic, detail);
+    const L = { opening: dressed(text.opening, theme, "opening"), ending: dressed(text.ending, theme, "ending"), lyric: dressed(text.lyrics, theme, "lyrics"), caption: dressed(text.captions, theme, "lyrics") };
+    for (const x of plan.texts) if (x.style !== "window" && t >= x.start && t < x.end) { if (x.role === "lyric") this.sing(x, t, plan, L.lyric); else if (x.role === "caption") this.sing(x, t, plan, x.look ? dressed(x.look, theme, "lyrics") : L.caption); else this.write(x, t, plan, x.role === "first" || x.role === "second" ? L.opening : L.ending); }
+    if (plan.tag) this.tag(plan, t);
+    if (mark.name.trim()) this.sign(mark, t, plan.duration);
+  }
+  private last = document.createElement("canvas");
+
+  /** Everything except the words. */
+  private paint(plan: Plan, { vibe, tune, text, photos }: Style, t: number, pic: (n: number) => ImageBitmap | null, detail: number) {
+    const { ctx, w, h, gl, u } = this, themed = !!plan.theme && plan.theme !== "plain", over = Math.min(t, plan.duration - .002), now = frameAt(plan, plan.loop ? over : t), end = t - plan.endingAt; let drawn = false; ctx.globalAlpha = 1; ctx.filter = "none"; this.back = backdrop(end < 0 ? text.opening : text.ending, plan.type, plan.cut); this.kind = plan.type; this.look = end < 0 ? text.opening : text.ending; ctx.fillStyle = now || t < plan.drop ? this.back : "#000"; ctx.fillRect(0, 0, w, h);
     // Starting the 3D stage mid-frame can blank the picture, so have it ready first.
     if (plan.cut === "twist") this.stage ??= new Stage3D(this.glc, w, h);
     if (now) {
-      const list = shutter(plan, t, detail, tune.blur).flatMap(({ n, weight }) => { const img = pic(n); return img ? [{ img, weight }] : []; });
+      const list = plan.slides ? [] : shutter(plan, plan.loop ? over : t, detail, tune.blur).flatMap(({ n, weight }) => { const img = pic(n); return img ? [{ img, weight }] : []; }), laid = !!plan.slides && this.lay(plan, t, tune.blur, pic, photos ?? []);
       // If the preview is still loading, hold the last picture instead of going black.
-      if (list.length || this.exposed) {
+      if (list.length || laid || this.exposed) {
+        drawn = true;
         const since = t - plan.drop, riding = since >= 0 && end < 0, hit = since >= 0 && plan.drop ? Math.exp(-since * 8) * tune.punch : 0, inBeat = (((since % plan.beat) + plan.beat) % plan.beat), strong = Math.floor(since / plan.beat + .01) % 4 === 0 ? 1 : .45, pulse = riding ? Math.exp(-inBeat * 7) * strong * tune.pulse : 0;
-        if (list.length) { this.expose(list); this.exposed = true; } const set = (k: string, x: number) => gl.uniform1f(u[k], x), g = [...GRADE[vibe]]; g[4] *= tune.glow; g[5] *= tune.grain;
+        if (list.length) this.expose(list); if (list.length || laid) this.exposed = true; const set = (k: string, x: number) => gl.uniform1f(u[k], x), g = [...GRADE[vibe]]; g[4] *= tune.glow; g[5] *= tune.grain;
         // The camera leans into the fast parts and rights itself on each scene.
         const lean = riding ? Math.sin(since / plan.beat * Math.PI / 8) * clamp((now.speed - 1) / 5) * .02 * tune.lean : 0;
         set("shape", w / h); set("rot", lean); set("zoom", 1.004 + Math.abs(lean) * 1.8 + hit * .2 + pulse * .012); set("gain", 1 + pulse * .1);
         set("push", hit * .3 + clamp((now.speed - 3) / 80, 0, .06) * tune.blur); set("split", hit * .022); set("flash", since >= 0 && plan.drop ? Math.exp(-since * 8) * .8 * tune.punch : 0);
-        set("dim", plan.cut === "dare" && plan.outro && end > 0 ? .42 * out3(end / .9) : plan.cut === "twist" && t < plan.turn ? .22 : 0); set("seed", Math.floor(t * 24) * 7.13 % 91);
+        set("dim", themed ? 0 : plan.loop && end >= 0 ? (plan.outro ? .42 * out3(end / .9) : 0) : plan.cut === "wall" ? .56 * (since < 0 ? 1 - into(clamp((since + .3) / .3)) : plan.outro ? out3(end / .5) : 0) : plan.cut === "dare" && plan.outro && end > 0 ? .42 * out3(end / .9) : plan.cut === "twist" && t < plan.turn ? .22 : 0); set("seed", Math.floor(t * 24) * 7.13 % 91);
         gl.uniform2f(u.shift, Math.sin(since * 61) * hit * .008, Math.cos(since * 53) * hit * .008);
-        ["contrast", "sat", "warm", "lift", "glow", "grain", "vig"].forEach((k, i) => set(k, g[i]));
-        gl.drawArrays(gl.TRIANGLES, 0, 3); this.compose(plan, t);
-        if (tune.bar && riding) this.scrollBar(plan, t, now.frame);
+        ["contrast", "sat", "warm", "lift", "glow", "grain", "vig"].forEach((k, i) => set(k, g[i])); set("tape", tapeNoise(plan, t));
+        gl.drawArrays(gl.TRIANGLES, 0, 3); if (!themed) this.compose(plan, t);
+        if (tune.bar && riding && !plan.slides && !themed) this.scrollBar(plan, t, now.frame);
       }
     }
-    for (const x of plan.texts) if (x.style !== "window" && t >= x.start && t < x.end) this.write(x, t, plan, x.role === "first" || x.role === "second" ? text.opening : text.ending);
-    if (plan.tag) this.tag(plan, t);
-    if (mark.name.trim()) this.sign(mark, t, plan.duration);
+    if (themed) dress(ctx, drawn ? this.glc : null, plan, t);
   }
 
   /** Each cut's own way in and way out. In between, the site simply fills the frame. */
   private compose(plan: Plan, t: number) {
     const { ctx, w, h, glc } = this, { drop, turn, cut } = plan, before = t < drop, end = t - plan.endingAt, left = plan.duration - plan.blackout - t, full = () => ctx.drawImage(glc, 0, 0);
-    if (!before && (end < 0 || !plan.outro)) { if (cut === "dare" && drop && t < drop + .35) { full(); this.eye(.5 + 2.4 * away(clamp((t - drop + .08) / .5))); } else full(); return; }
+    if (!before && (end < 0 || !plan.outro || plan.loop)) { if (cut === "dare" && drop && t < drop + .35) { full(); this.eye(.5 + 2.4 * away(clamp((t - drop + .08) / .5))); } else full(); return; }
     if (cut === "place") {
       const second = plan.texts.find((x) => x.style === "window");
       if (before) { full(); if (second) this.letters(second.text, into(clamp((t - drop + .55) / .55)), (t - turn) / .11, .46 + this.look.height); }
@@ -144,7 +173,8 @@ export class Renderer {
     } else if (cut === "dare") {
       full(); const at = t - drop;
       this.eye(before ? (at < -.22 ? .13 * Math.sin(clamp((at + .5) / .28) * Math.PI) : .5 * into(clamp((at + .16) / .16))) : left < .34 ? .9 * (left / .34) ** 1.6 : 2.6 - 1.7 * out3(end / .8));
-    } else if (before) {
+    } else if (cut === "wall") full();
+    else if (before) {
       const e = through(clamp((t - drop + .55) / .55)); ctx.drawImage(glc, 0, h * (1 - e)); this.lift = -h * e;
       const touch = clamp((t - drop + .7) / .12) * (1 - clamp((t - drop + .12) / .1)); if (touch > 0) { ctx.globalAlpha = touch * .5; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(w * .62, h * (.8 - .42 * e), 46 * w / 1080, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
     } else { ctx.drawImage(glc, 0, -h * .5 * settle(clamp(end / 1.1))); }
@@ -193,11 +223,13 @@ export class Renderer {
 
   /** The page name, still in a corner or drifting slowly through the picture. */
   private sign(m: PageMark, t: number, length: number) {
-    const { ctx, w, h } = this, k = w / 1080, name = m.name.trim(); ctx.save(); let size = 38; ctx.font = LINK.replace("1px", `${size * k}px`); const most = w * .6, wide0 = ctx.measureText(name).width; if (wide0 > most) { size *= most / wide0; ctx.font = LINK.replace("1px", `${size * k}px`); }
+    const { ctx, w, h } = this, k = w / 1080, name = m.name.trim(); ctx.save(); let size = 48; ctx.font = LINK.replace("1px", `${size * k}px`); const most = w * .6, wide0 = ctx.measureText(name).width; if (wide0 > most) { size *= most / wide0; ctx.font = LINK.replace("1px", `${size * k}px`); }
     const wide = ctx.measureText(name).width, a = t / length * Math.PI * 2, still = m.mode === "still";
-    // Whole turns over the length of the reel, so the name is back where it began when the reel loops.
-    const x = still ? 60 * k : (w - wide) / 2 + (w * .44 - wide / 2) * Math.sin(a * 2 + .7), y = still ? h * .8 : h * (.47 + .3 * Math.sin(a * 3 + 2.1));
-    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.globalAlpha = .12 + .68 * clamp(m.strength); ctx.shadowColor = "rgba(0,0,0,.65)"; ctx.shadowBlur = 9 * k; ctx.fillStyle = "#fff"; ctx.fillText(name, x, y); ctx.restore();
+    // A slow drift: one lap takes about 20 seconds, and a short reel gets a smaller lap instead of a faster one.
+    // Whole laps, so the name is back where it began when the reel starts again.
+    const laps = Math.max(1, Math.round(length / 20)), reach = Math.min(1, length / laps / 20), side = Math.min(w * .28, w * .46 - wide / 2) * reach;
+    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), y = still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
+    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.globalAlpha = .3 + .65 * clamp(m.strength); ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = 12 * k; ctx.fillStyle = "#fff"; ctx.fillText(name, x, y); ctx.restore();
   }
 
   /** A phone-style scroll bar, so it reads as somebody moving down a page. */
@@ -219,12 +251,36 @@ export class Renderer {
     return lines;
   }
 
+  /** A sung line. Words land on the beat, fill in, or take the screen one at a time. */
+  private sing(x: Text, t: number, plan: Plan, L: Lettering) {
+    const { ctx, w, h } = this, k = w / 1080, since = t - x.start, gone = clamp((x.end - t) / .12), how = x.how ?? "words", gap = x.gap ?? .3, big = how === "big", text = cased(x.text, L, big), F = face(L, plan.type, true); let size = 0;
+    const font = (px: number) => { size = px; ctx.font = F.font(px * k); ctx.letterSpacing = `${L.letter * px * k}px`; }, wide = (s: string) => ctx.measureText(s).width - L.letter * size * k, x0 = (width: number) => (L.align === "left" ? 90 * k : L.align === "right" ? w - 90 * k - width : (w - width) / 2);
+    const inset = plan.theme === "scrapbook" ? 760 : plan.theme === "booklet" ? 820 : 900; ctx.save(); ctx.translate(((x.x ?? .5) - .5) * w, 0); ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = L.color; const shade = () => { ctx.shadowColor = `rgba(0,0,0,${.9 * L.shadow})`; ctx.shadowBlur = 30 * k * (.4 + L.shadow); }, bare = () => { ctx.shadowColor = "transparent"; };
+    const y = h * clamp(x.y + L.height, .16, .8), strip = (at: number, width: number, cy: number, alpha: number) => { if (!L.mark || alpha <= 0) return; bare(); ctx.globalAlpha = alpha; ctx.fillStyle = L.markColor; ctx.fillRect(at - 18 * k, cy - size * .6 * k, width + 36 * k, size * 1.2 * k); ctx.fillStyle = L.color; };
+    if (big) {
+      const words = text.split(/\s+/), each = Math.max(gap, Math.min((x.end - x.start) / words.length, .6)), i = Math.min(Math.floor(since / each), words.length - 1), a = since - i * each, pop = 1 + .32 * (1 - out3(a / .2)); font(200); font(Math.min(200 * (inset - 40) * k / wide(words[i]), 330) * Math.min(L.size, 1.3));
+      ctx.translate(w / 2, y); ctx.scale(pop, pop); ctx.translate(-w / 2, 0); ctx.globalAlpha = gone * clamp(a / .05); const at = x0(wide(words[i])); strip(at, wide(words[i]), 0, ctx.globalAlpha); shade(); ctx.globalAlpha = gone * clamp(a / .05); ctx.fillText(words[i], at, 0);
+    } else {
+      font((text.length > 40 ? 78 : text.length > 24 ? 92 : 108) * L.size * (L.font === "auto" ? 1 : F.scale)); const lines = this.wrap(text, (inset - 60) * k), most = Math.max(...lines.map(wide)); if (most > inset * k) font(size * inset * k / most);
+      const lh = size * L.line * .94 * k; let i = 0; lines.forEach((line, j) => {
+        const cy = y + (j - (lines.length - 1) / 2) * lh; let px = x0(wide(line));
+        for (const word of line.split(" ")) {
+          const a = since - (how === "line" ? j * .07 : i * gap), on = out3(a / .2), width = ctx.measureText(word + " ").width, own = ctx.measureText(word).width - L.letter * size * k; i++;
+          const alpha = gone * (how === "fill" ? out3(since / .2) * (a >= 0 ? 1 : .34) : clamp(a / .07)); if (alpha > 0) { strip(px, own, cy, how === "fill" ? (a >= 0 ? gone : 0) : alpha); shade(); ctx.globalAlpha = alpha; ctx.save(); ctx.translate(px + own / 2, cy + (how === "fill" ? 0 : (1 - on) * 26 * k)); const z = how === "words" ? 1 + .22 * (1 - on) : how === "fill" && a >= 0 ? 1 + .07 * Math.exp(-a * 9) : 1; ctx.scale(z, z); ctx.fillText(word, -own / 2, 0); if (L.shadow > 0) ctx.fillText(word, -own / 2, 0); ctx.restore(); }
+          px += width;
+        }
+      });
+    }
+    ctx.restore();
+  }
+
   private write(x: Text, t: number, plan: Plan, L: Lettering) {
     const { ctx, w, h } = this, k = w / 1080, since = t - x.start, left = x.end - t, slam = x.style === "slam", where = h * (x.y + L.height), text = cased(x.text, L, slam);
     ctx.save(); ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = L.color; ctx.globalAlpha = 1;
     if (plan.cut === "journey" && x.role === "second" && t >= plan.drop) { ctx.restore(); return; }
     if (plan.cut === "journey" && t < plan.drop) { ctx.translate(0, this.lift); this.lift = 0; }
-    const F = face(L, plan.type, slam), font = (px: number, css = F.font(px * k)) => { ctx.font = css; ctx.letterSpacing = `${L.letter * px * k}px`; };
+    // Over moving film the title has to be heavy to be read.
+    const themed = !!plan.theme && plan.theme !== "plain", wide0 = themed ? THEME[plan.theme as Exclude<ThemeId, "plain">].wrap : 860, loud = plan.cut === "wall" && !themed && x.role !== "link", F = face(L, plan.type, slam || loud), font = (px: number, css = F.font(px * k)) => { ctx.font = css; ctx.letterSpacing = `${L.letter * px * k}px`; };
     // The space after the last letter shouldn't push the line off centre.
     let size = 0; const wide = (s: string) => ctx.measureText(s).width - L.letter * size * k, x0 = (width: number) => (L.align === "left" ? 90 * k : L.align === "right" ? w - 90 * k - width : (w - width) / 2);
     const shade = (on: boolean) => { ctx.shadowColor = on ? `rgba(0,0,0,${.9 * L.shadow})` : "transparent"; ctx.shadowBlur = on ? 40 * k * (.5 + L.shadow) : 0; };
@@ -236,12 +292,15 @@ export class Renderer {
       const m = motion(x, gap ? words.length : 1); m.line.time(since); const pop = m.bits[i].s; shade(true); if (gap && i % 2) { shade(false); ctx.fillRect(0, 0, w, h); ctx.fillStyle = this.back; }
       ctx.translate(w / 2, where); ctx.scale(pop, pop); ctx.translate(-w / 2, 0); lines.forEach((l, j) => { const y = (j - (lines.length - 1) / 2) * size * .77 * L.line * k; if (!(gap && i % 2)) { strip(l, y, 1); shade(true); } ctx.fillText(l, x0(wide(l)), y); });
     } else if (x.role === "link") {
-      size = 44 * Math.min(L.size, 1.3); const css = () => LINK.replace("1px", `${size * k}px`); font(size, css()); if (wide(text) > 800 * k) { size *= 800 * k / wide(text); font(size, css()); }
+      size = 44 * Math.min(L.size, 1.3); const css = () => LINK.replace("1px", `${size * k}px`); font(size, css()); if (wide(text) > Math.min(800, wide0) * k) { size *= Math.min(800, wide0) * k / wide(text); font(size, css()); }
       const e = out3(since / .5), tw = wide(text), at = x0(tw), y = where + (1 - e) * 24 * k; ctx.globalAlpha = e * clamp(left / .15); strip(text, y, ctx.globalAlpha); shade(true); ctx.fillText(text, at, y); shade(false); if (!L.mark) ctx.fillRect(at, where + 40 * k, tw * e, 3 * k);
     } else {
-      const opening = x.role === "first" || x.role === "second", tight = plan.cut === "twist" && x.role !== "first"; size = (opening ? (text.length > 34 ? 88 : 104) : 80) * L.size * F.scale; font(size);
+      const opening = x.role === "first" || x.role === "second", tight = plan.cut === "twist" && x.role !== "first"; size = (opening ? (text.length > 34 ? 88 : loud ? 112 : 104) : loud ? 96 : 80) * L.size * F.scale; font(size);
       if (tight && wide(text) > 900 * k) { size *= 900 * k / wide(text); font(size); }
-      const lines = this.wrap(text, (tight ? 940 : 860) * k), most = Math.max(...lines.map(wide)); if (most > 900 * k) { size *= 900 * k / most; font(size); }
+      const room = themed ? THEME[plan.theme as Exclude<ThemeId, "plain">].tall : 1300; let lines = this.wrap(text, (tight ? 940 : wide0) * k);
+      // Words that run too long for the card get smaller until they fit on it.
+      for (let i = 0; i < 24 && lines.length * size * L.line > room; i++) { size *= .94; font(size); lines = this.wrap(text, (tight ? 940 : wide0) * k); }
+      const most = Math.max(...lines.map(wide)), fits = (themed ? wide0 : 900) * k; if (most > fits) { size *= fits / most; font(size); }
       const lh = size * L.line * k, y0 = where - (lines.length - 1) * lh / 2;
       if (x.style === "type") {
         const total = lines.reduce((n, l) => n + l.length, 0), count = Math.min(Math.floor(since / .052), total); let used = 0; ctx.globalAlpha = clamp(left / .08);
@@ -266,7 +325,7 @@ export class Renderer {
 /** Keeps the filmed frames near the playhead in memory. */
 export class Frames {
   private have = new Map<number, ImageBitmap>(); private asked = new Map<number, Promise<ImageBitmap | null>>(); private closed = false;
-  constructor(private url: (n: number) => string, private count: number, private width: number, private keep = 60) {}
+  constructor(private url: (n: number) => string, private count: number, private width: number | ((n: number) => number), private keep: number | ((n: number) => [group: number, most: number]) = 60) {}
   get(n: number) { return this.have.get(this.fix(n)) ?? null; }
   /** The nearest loaded frame, so preview never flashes black while loading. */
   near(n: number) { for (let d = 0; d < 24; d++) { const hit = this.get(n - d) ?? this.get(n + d); if (hit) return hit; } return null; }
@@ -276,9 +335,9 @@ export class Frames {
     n = this.fix(n); const hit = this.have.get(n); if (hit) { this.have.delete(n); this.have.set(n, hit); return Promise.resolve(hit); }
     let p = this.asked.get(n);
     if (!p) {
-      p = fetch(this.url(n)).then((r) => { if (!r.ok) throw new Error("A filmed frame is missing."); return r.blob(); }).then((b) => createImageBitmap(b, this.width < 1080 ? { resizeWidth: this.width, resizeQuality: "medium" } : {})).then((img) => {
+      p = fetch(this.url(n)).then((r) => { if (!r.ok) throw new Error("A filmed frame is missing."); return r.blob(); }).then((b) => { const width = typeof this.width === "number" ? this.width : this.width(n); return createImageBitmap(b, width < 1080 ? { resizeWidth: width, resizeQuality: "medium" } : {}); }).then((img) => {
         this.asked.delete(n); if (this.closed) { img.close(); return null; }
-        this.have.set(n, img); while (this.have.size > this.keep) { const [old, b] = this.have.entries().next().value!; this.have.delete(old); b.close(); } return img;
+        this.have.set(n, img); const rule = this.keep, [mine, most] = typeof rule === "number" ? [0, rule] : rule(n), same = [...this.have.keys()].filter((k) => typeof rule === "number" || rule(k)[0] === mine); for (const k of same.slice(0, Math.max(same.length - most, 0))) { this.have.get(k)!.close(); this.have.delete(k); } return img;
       }, (e) => { this.asked.delete(n); throw e; });
       this.asked.set(n, p);
     }
@@ -286,6 +345,8 @@ export class Frames {
   }
   close() { this.closed = true; for (const b of this.have.values()) b.close(); this.have.clear(); }
 }
+/** Photos at full size for when they fill the screen, and small copies for when many share it. */
+export const photoFrames = (id: string, count: number, preview = false) => new Frames((n) => (n < count ? frameUrl(id, n) : n < count * 2 ? smallUrl(id, n - count) : clipUrl(id, Math.floor((n - count * 2) / 1000), (n - count * 2) % 1000)), clipAt(count, count, 0), (n) => (preview && n >= count * 2 ? 540 : 1080), (n) => (n < count ? [0, 8] : n < count * 2 ? [1, Infinity] : [2, 44]));
 /** The filmed frames that make up one moment, and how much each one counts. */
 export function shutter(plan: Plan, t: number, detail: number, blur = .75) {
   const f = frameAt(plan, t); if (!f) return [];
@@ -293,5 +354,7 @@ export function shutter(plan: Plan, t: number, detail: number, blur = .75) {
   const wide = f.speed * blur, count = Math.min(detail, Math.max(2, Math.ceil(wide) + 1));
   return Array.from({ length: count }, (_, i) => ({ n: Math.max(Math.round(f.frame + (i / (count - 1) - .5) * wide), 0), weight: 1 - Math.abs(i / (count - 1) - .5) * 1.2 }));
 }
-export const framesFor = (plan: Plan, t: number, detail = 6, blur = .75) => shutter(plan, t, detail, blur).map((x) => x.n);
+/** Every picture needed to draw one moment, counting the end of the reel while it lingers under the start. */
+export const framesFor = (plan: Plan, t: number, detail = 6, blur = .75): number[] => (plan.loop && t >= 0 && t < LOOP ? [...needed(plan, t, detail, blur), ...needed(plan, plan.slides ? plan.duration + t : plan.duration - .002, detail, blur)] : needed(plan, t, detail, blur));
+const needed = (plan: Plan, t: number, detail: number, blur: number) => { if (!plan.slides) return shutter(plan, t, detail, blur).map((x) => x.n); if (t >= plan.duration && !plan.loop) return []; const { now, before } = slidesAt(plan, t); return [now, ...(before ? [before] : [])].flatMap((s) => picturesFor(plan, s, t)); };
 export const frameCount = (plan: Plan) => Math.round(plan.duration * FPS);

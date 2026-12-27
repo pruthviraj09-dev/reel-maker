@@ -1,6 +1,6 @@
 import { AudioBufferSource, BufferTarget, canEncodeAudio, canEncodeVideo, CanvasSource, Mp4OutputFormat, Output } from "mediabunny";
 import type { Plan } from "./director.ts";
-import { frameCount, Frames, framesFor, Renderer, type Style } from "./render.ts";
+import { frameCount, Frames, framesFor, photoFrames, Renderer, type Style } from "./render.ts";
 import { loadFonts } from "./lettering.ts";
 import { FPS, frameUrl } from "./types.ts";
 
@@ -9,7 +9,7 @@ export async function makeVideo(o: { film: { id: string; frames: number }; plan:
   if (!(await canEncodeVideo("avc", { width: W, height: H, bitrate }))) throw new Error("This browser can't save MP4 video. Try Chrome or Edge.");
   if (o.audio && !(await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: o.audio.sampleRate, bitrate: 192_000 }))) throw new Error("This browser can't save MP4 sound. Try Chrome or Edge, or export without the song.");
   await loadFonts();
-  const canvas = document.createElement("canvas"), r = new Renderer(canvas, W, H), frames = new Frames((n) => frameUrl(o.film.id, n), o.film.frames, W, 40);
+  const canvas = document.createElement("canvas"), r = new Renderer(canvas, W, H), frames = o.plan.slides ? photoFrames(o.film.id, o.film.frames) : new Frames((n) => frameUrl(o.film.id, n), o.film.frames, W, 40);
   const target = new BufferTarget(), out = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
   const video = new CanvasSource(canvas, { codec: "avc", bitrate, keyFrameInterval: 1 }); out.addVideoTrack(video, { frameRate: FPS });
   const sound = o.audio ? new AudioBufferSource({ codec: "aac", bitrate: 192_000 }) : null; if (sound) out.addAudioTrack(sound);

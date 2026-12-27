@@ -15,7 +15,7 @@ export function FilmPage({ id }: { id: string }) {
     };
     void load(); return () => { gone = true; clearTimeout(timer); };
   }, [id]);
-  if (film?.status === "done") return <Editor film={film} />;
+  if (film?.status === "done") return <Editor film={film} grown={setFilm} />;
   const shots = film?.status === "filming" && film.frames > 0;
   return (
     <main className="shoot">

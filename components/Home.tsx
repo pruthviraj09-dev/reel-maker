@@ -3,12 +3,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { SITE_NAMES } from "@/lib/hooks";
-import { isActive, SITE_TYPES, type FilmSummary, type SiteType } from "@/lib/types";
+import { isActive, SITE_TYPES, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
+import { MOST_PHOTOS, PHOTO_TYPES } from "@/lib/photos";
+import { isVideo } from "@/lib/clip";
+import { sendPhotos, unread } from "@/lib/negative";
 import { progress, send, Strip } from "./Strip";
 
 export function Home() {
   const router = useRouter(), [films, setFilms] = useState<FilmSummary[] | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [url, setUrl] = useState(""), [type, setType] = useState<SiteType>("song"), [layout, setLayout] = useState("wide"), [click, setClick] = useState(""), [hide, setHide] = useState(""), [seconds, setSeconds] = useState("");
+  const [from, setFrom] = useState<"site" | "photos">("site"), [about, setAbout] = useState<PhotoType>("moments"), [adding, setAdding] = useState<[number, number] | null>(null), [over, setOver] = useState(false), [ready, setReady] = useState("");
   const load = useCallback(() => fetch("/api/films").then((r) => r.json()).then(setFilms).catch(() => setError("The app isn't answering. Is it still running?")), []);
   useEffect(() => { void load(); }, [load]);
   const active = films?.some(isActive);
@@ -18,15 +22,37 @@ export function Home() {
     e.preventDefault(); setBusy(true); setError("");
     try { const f = await send("/api/films", "POST", { url, type, layout, click, hide, seconds }); router.push(`/film/${f.id}`); } catch (e) { setError((e as Error).message); setBusy(false); }
   }
+  async function choose(all: File[]) {
+    const files = all.filter((f) => f.type.startsWith("image/") || isVideo(f) || /\.hei[cf]$/i.test(f.name)).slice(0, MOST_PHOTOS); setOver(false); setError(""); setReady(""); if (adding) return;
+    if (!files.length) return setError("Those aren't photos or videos. Choose JPG, PNG, WebP or MP4 files.");
+    setAdding([0, files.length]);
+    try {
+      const set = await send("/api/photos", "POST", { about }), { bad, kept } = await sendPhotos(set.id, files, (n) => setAdding([n, files.length])).catch(async (e) => { await send(`/api/films/${set.id}`, "DELETE").catch(() => {}); throw e; });
+      if (!kept) { await send(`/api/films/${set.id}`, "DELETE"); throw new Error(unread(bad)); }
+      if (bad.length) { setError(unread(bad)); setReady(set.id); await load(); } else router.push(`/film/${set.id}`);
+    } catch (e) { setError((e as Error).message); }
+    setAdding(null);
+  }
   async function remove(f: FilmSummary) {
-    if (!confirm(`Delete the film of "${f.title}" and every reel saved from it? This can't be undone.`)) return;
+    if (!confirm(`Delete ${f.photos ? "the photos in" : "the film of"} "${f.title}" and every reel saved from it? This can't be undone.`)) return;
     try { await send(`/api/films/${f.id}`, "DELETE"); await load(); } catch (e) { setError((e as Error).message); }
   }
 
   return (
     <main className="home">
       <header className="top"><span className="mark">Dropcut</span></header>
-      <form className="ask" onSubmit={submit}>
+      <div className="ask">
+      <div className="ways" role="group" aria-label="Make a reel from"><button aria-pressed={from === "site"} onClick={() => { setFrom("site"); setError(""); }}>From a website</button><button aria-pressed={from === "photos"} onClick={() => { setFrom("photos"); setError(""); }}>From photos</button></div>
+      {from === "photos" ? <>
+        <h1 className="big">Drop in photos. Get a reel.</h1>
+        <label className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); void choose([...e.dataTransfer.files]); }}>
+          <input type="file" accept="image/*,video/*,.mov,.mkv" multiple disabled={!!adding} onChange={(e) => { void choose([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          {adding ? <><b role="status">Adding {Math.min(Math.floor(adding[0]) + 1, adding[1])} of {adding[1]}</b><progress value={adding[0]} max={adding[1]} aria-label="Adding photos" /></> : <><b>Choose photos and clips</b><span>or drop them here, up to {MOST_PHOTOS}. The first 15 seconds of each video are kept.</span></>}
+        </label>
+        {error && <p className="bad" role="alert">{error} {ready && <Link href={`/film/${ready}`}>Carry on with the rest</Link>}</p>}
+        <fieldset className="row"><legend>What are they photos of?</legend>{PHOTO_TYPES.map(([id, name]) => <label key={id} className="pick"><input type="radio" name="about" checked={about === id} onChange={() => setAbout(id)} /><span>{name}</span></label>)}</fieldset>
+      </> :
+      <form className="paste" onSubmit={submit}>
         <label className="big" htmlFor="url">Paste a website. Get a reel.</label>
         <div className="link"><input id="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="yoursite.com" inputMode="url" autoComplete="off" spellCheck={false} required /><button className="go" disabled={busy}>{busy ? "Starting" : "Film it"}</button></div>
         {error && <p className="bad" role="alert">{error}</p>}
@@ -40,10 +66,11 @@ export function Home() {
             <label>Hide these parts<input value={hide} onChange={(e) => setHide(e.target.value)} placeholder="#menu, .player" spellCheck={false} /></label>
           </div>
         </details>
-      </form>
+      </form>}
+      </div>
       {films && films.length > 0 && <section className="shelf" aria-label="Your films">
         {films.map((f) => <article key={f.id}>
-          <div className="edge"><Link href={`/film/${f.id}`}>{f.title}</Link><span>{SITE_NAMES[f.type]}</span><span className="grow">{f.status === "done" ? `${Math.round(f.frames / 30)} seconds` : progress(f)}</span>{!isActive(f) && <button onClick={() => remove(f)} aria-label={`Delete ${f.title}`}>Delete</button>}</div>
+          <div className="edge"><Link href={`/film/${f.id}`}>{f.title}</Link><span>{f.photos ? PHOTO_TYPES.find(([id]) => id === f.about)?.[1] : SITE_NAMES[f.type]}</span><span className="grow">{f.photos ? `${f.frames} ${f.frames === 1 ? "photo" : "photos"}` : f.status === "done" ? `${Math.round(f.frames / 30)} seconds` : progress(f)}</span>{!isActive(f) && <button onClick={() => remove(f)} aria-label={`Delete ${f.title}`}>Delete</button>}</div>
           <Link href={`/film/${f.id}`} tabIndex={-1} aria-hidden="true"><Strip film={f} count={14} /></Link>
         </article>)}
       </section>}

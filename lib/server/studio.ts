@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { SITE_TYPES, type Film } from "../types.ts";
+import { MOST_PHOTOS } from "../photos.ts";
+import { PHOTO_KINDS, SITE_TYPES, type Film, type Photo } from "../types.ts";
 import { shoot } from "./film.ts";
 
 export const LIBRARY = join(process.cwd(), "library");
@@ -47,6 +48,28 @@ export async function add(b: Record<string, unknown>) {
     status: "queued", message: "Waiting for the film before it", frames: 0, total: 0, title: link.hostname, created: Date.now(), reachedEnd: false, looks: [], scroll: [], notes: [],
   };
   studio.films.set(f.id, f); studio.queue.push(f.id); await save(f); void next(); return f;
+}
+
+/** An empty set of photos. The pictures are sent one at a time after this. */
+export async function addPhotos(b: Record<string, unknown>) {
+  await studio.ready; const now = Date.now();
+  const f: Film = { id: `photos-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: 0, status: "done", message: "Done", frames: 0, total: 0, title: String(b.title ?? "").trim().slice(0, 60) || `Photos, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], about: PHOTO_KINDS.find((x) => x === b.about) ?? "moments", photos: [] };
+  studio.films.set(f.id, f); await save(f); return f;
+}
+let turn: Promise<unknown> = Promise.resolve();
+/** Keeps one more picture. They take turns, so two sent at once never land on the same number. */
+export function addPhoto(f: Film, data: Uint8Array, p: Photo, clip?: Uint8Array) {
+  const job = turn.then(async () => {
+    if (f.frames >= MOST_PHOTOS) throw new Error(`A reel can hold ${MOST_PHOTOS} photos.`);
+    const dir = join(LIBRARY, f.id, "frames"); await mkdir(dir, { recursive: true }); await writeFile(join(dir, `${String(f.frames).padStart(5, "0")}.jpg`), data); if (clip) await writeFile(join(dir, `${String(f.frames).padStart(5, "0")}.clip`), clip);
+    f.photos!.push(p); f.frames = f.total = f.photos!.length; await save(f); return f;
+  });
+  turn = job.catch(() => {}); return job;
+}
+/** One frame out of a stored clip, read without loading the rest of it. */
+export async function clipFrame(f: Film, n: number, frame: number) {
+  const count = f.photos?.[n]?.clip ?? 0; if (frame >= count) return null; const file = await open(join(LIBRARY, f.id, "frames", `${String(n).padStart(5, "0")}.clip`));
+  try { const head = Buffer.alloc(count * 4); await file.read(head, 0, head.length, 0); let at = head.length; for (let i = 0; i < frame; i++) at += head.readUInt32LE(i * 4); const out = Buffer.alloc(head.readUInt32LE(frame * 4)); await file.read(out, 0, out.length, at); return out; } finally { await file.close(); }
 }
 const unqueue = (id: string) => { const q = studio.queue.indexOf(id); if (q >= 0) studio.queue.splice(q, 1); return q >= 0; };
 export async function stop(f: Film) {

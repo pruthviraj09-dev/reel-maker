@@ -7,7 +7,7 @@ const RANGES: Range[] = [
   ["height", "Up or down", -.3, .3, (v) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`], ["shadow", "Shadow", 0, 1, (v) => `${Math.round(v * 100)}`],
 ];
 
-export function TextStyle({ value: v, back, change }: { value: Lettering; back: string; change: (x: Partial<Lettering>) => void }) {
+export function TextStyle({ value: v, back, change }: { value: Lettering; back: string | null; change: (x: Partial<Lettering>) => void }) {
   const pick = <K extends "weight" | "slant" | "caps" | "align">(k: K, name: string, list: [Lettering[K], string][]) => <label>{name}<select value={v[k]} onChange={(e) => change({ [k]: e.target.value } as Partial<Lettering>)}>{list.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>;
   return (
     <div className="group">
@@ -18,7 +18,7 @@ export function TextStyle({ value: v, back, change }: { value: Lettering; back: 
         {pick("caps", "Capitals", [["auto", "Automatic"], ["typed", "As typed"], ["upper", "ALL CAPS"], ["lower", "lower case"]])}
         {pick("align", "Line up", [["left", "Left"], ["center", "Centre"], ["right", "Right"]])}
         <label>Text colour<input type="color" value={v.color} onChange={(e) => change({ color: e.target.value })} /></label>
-        <label>Background<input type="color" value={v.back || back} onChange={(e) => change({ back: e.target.value })} /></label>
+        {back !== null && <label>Background<input type="color" value={v.back || back} onChange={(e) => change({ back: e.target.value })} /></label>}
         {v.mark && <label>Highlight<input type="color" value={v.markColor} onChange={(e) => change({ markColor: e.target.value })} /></label>}
       </div>
       <label className="check"><input type="checkbox" checked={v.mark} onChange={(e) => change({ mark: e.target.checked })} />Highlight behind the words</label>

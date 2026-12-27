@@ -2,11 +2,12 @@ import { thumbUrl, isActive, type FilmSummary } from "@/lib/types";
 
 /** The film laid out as a strip of negatives. Slots fill in while it is being filmed. */
 export function Strip({ film, count }: { film: FilmSummary; count: number }) {
+  if (film.photos) count = Math.min(count, Math.max(film.frames, 1));
   const total = film.status === "done" ? film.frames : Math.max(film.total, 1), shown = film.status === "scouting" ? 0 : film.frames;
   return (
     <div className="strip" aria-hidden="true">
       {Array.from({ length: count }, (_, i) => {
-        const n = Math.round((i / (count - 1)) * (total - 1)), here = n < shown;
+        const n = Math.round((i / Math.max(count - 1, 1)) * (total - 1)), here = n < shown;
         return <div key={i} className={here ? "neg on" : isActive(film) ? "neg wait" : "neg"}>{here && <img src={thumbUrl(film.id, n)} alt="" loading="lazy" decoding="async" />}</div>;
       })}
     </div>

@@ -6,12 +6,14 @@ export async function mix(plan: Plan, song: Song | null, effects: boolean) {
   const c = new OfflineAudioContext(2, Math.round(plan.duration * RATE), RATE), end = plan.duration, D = plan.drop, bus = c.createDynamicsCompressor(); bus.threshold.value = -6; bus.ratio.value = 6; bus.attack.value = .002; bus.release.value = .12; const out = c.createGain(); out.gain.value = .8; bus.connect(out).connect(c.destination); // room to spare, so nothing distorts
   if (song) {
     const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), hush = Math.max(D - .2, .05); s.buffer = song.buffer; f.type = "lowpass"; f.Q.value = .7;
+    const round = plan.loop && D >= .3; // a loop goes back under the muffle it began with, so nothing jumps
     if (D < .3) g.gain.setValueAtTime(.92, 0); // no opening text, so the song starts wide open
     else {
       f.frequency.setValueAtTime(320, 0); f.frequency.exponentialRampToValueAtTime(520, hush); f.frequency.setValueAtTime(21000, D);
-      g.gain.setValueAtTime(0, 0); g.gain.linearRampToValueAtTime(.8, Math.min(.35, hush / 2)); g.gain.setValueAtTime(.8, hush); g.gain.linearRampToValueAtTime(0, Math.max(D - .1, hush + .01)); g.gain.setValueAtTime(0, D - .004); g.gain.linearRampToValueAtTime(.92, D);
+      g.gain.setValueAtTime(round ? .8 : 0, 0); if (!round) g.gain.linearRampToValueAtTime(.8, Math.min(.35, hush / 2)); g.gain.setValueAtTime(.8, hush); g.gain.linearRampToValueAtTime(0, Math.max(D - .1, hush + .01)); g.gain.setValueAtTime(0, D - .004); g.gain.linearRampToValueAtTime(.92, D);
     }
-    g.gain.setValueAtTime(.92, Math.max(plan.endingAt + .2, D)); g.gain.linearRampToValueAtTime(.7, end - plan.blackout); g.gain.linearRampToValueAtTime(0, end - .02);
+    if (plan.loop) { if (round) { f.frequency.setValueAtTime(21000, end - .7); f.frequency.exponentialRampToValueAtTime(320, end - .02); g.gain.setValueAtTime(.92, end - .7); g.gain.linearRampToValueAtTime(.8, end - .02); } }
+    else { g.gain.setValueAtTime(.92, Math.max(plan.endingAt + .2, D)); g.gain.linearRampToValueAtTime(.7, end - plan.blackout); g.gain.linearRampToValueAtTime(0, end - .02); }
     s.connect(f).connect(g).connect(bus); s.start(Math.max(-plan.songStart, 0), Math.max(plan.songStart, 0));
   }
   if (effects) {
@@ -27,7 +29,10 @@ export async function mix(plan: Plan, song: Song | null, effects: boolean) {
     else if (plan.cut === "journey") air(D - .5, .5, .22, 400, 2600, .6);
     air(D - 1.1, 1.05, .3, 300, 5200, .93); thump(D, .8, 110, 1.1); air(D, .9, .3, 5000, 500, .02);
     }
-    if (plan.cut === "twist" && plan.outro) air(plan.endingAt + 1.65, .05, .4, 2600, 1800, .06);
+    if (plan.theme === "ticket" && D > 1) for (let i = 0; i < 9; i++) air(D - .42 + i * .045, .06, .12 + (i * 5 % 3) * .04, 2600 + (i * 731 % 1900), 4600, .3);
+    if (plan.cut === "twist" && plan.outro && !plan.loop) air(plan.endingAt + 1.65, .05, .4, 2600, 1800, .06);
+    // Photos: a shutter on plain cuts, moving air or tearing paper on the rest.
+    plan.slides?.forEach((s, i) => { if (s.group?.kind === "pile") s.group.photos.forEach((_, k) => { if (k) { thump(s.start + k * s.group!.beat, .2, 170, .09); air(s.start + k * s.group!.beat - .03, .07, .1, 1900, 900, .3); } }); else if (s.group?.kind === "rolls" && s.place >= 0) air(s.start, Math.min(s.end - s.start, 1.6), .07, 2400, 700, .15); if (!i || s.place < 0 || s.start < D + .2) return; if (s.change === "cut") { air(s.start - .02, .045, .1, 3400, 2200, .08); air(s.start + .045, .04, .06, 2400, 1700, .08); } else if (s.change === "paper") { for (let k = 0; k < 7; k++) air(s.start - s.took * .4 + k * s.took * .11, .07, .07 + (k * 5 % 3) * .025, 2600 + (k * 731 % 1900), 4200, .3); } else if (s.change === "melt" || s.change === "light") air(s.start - s.took / 2, s.took, .05, 500, 1800, .5); else air(s.start - s.took / 2, s.took, .15, 500, 3600, .5); });
     plan.stops.forEach((s, i) => { const next = plan.stops[i + 1]?.start ?? plan.endingAt; air(s.end - .05, next - s.end + .1, .045, 500, 2000, .5); });
   }
   return c.startRendering();

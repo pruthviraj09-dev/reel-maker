@@ -1,6 +1,8 @@
 import type { SiteType } from "./types.ts";
 
-export type CutId = "place" | "twist" | "dare" | "journey";
+export type SiteCut = "place" | "twist" | "dare" | "journey";
+/** "wall" is only for photos. */
+export type CutId = SiteCut | "wall";
 export type Words = { first: string; second: string; ending: string; link: string };
 type Lines = [first: string, second: string, ending: string];
 
@@ -13,7 +15,7 @@ export const CUTS: { id: CutId; name: string; about: string }[] = [
 ];
 
 // Written the way people post: short, lower case, no slogans.
-const HOOKS: Record<SiteType, Record<CutId, Lines>> = {
+const HOOKS: Record<SiteType, Record<SiteCut, Lines>> = {
   song: {
     place: ["what if your favourite song", "was a place", "go walk around in it"],
     twist: ["looks like a music video", "but you can scroll it", "try it yourself"],
@@ -47,7 +49,7 @@ const HOOKS: Record<SiteType, Record<CutId, Lines>> = {
 };
 
 export function wordsFor(type: SiteType, cut: CutId, url: string, title: string): Words {
-  const [first, second, ending] = HOOKS[type][cut], u = new URL(url);
+  const [first, second, ending] = HOOKS[type][cut === "wall" ? "place" : cut], u = new URL(url);
   const local = /^(localhost|127\.|192\.168\.|10\.)/.test(u.hostname);
   return { first, second, ending, link: local ? title.toLowerCase() : u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "")) };
 }

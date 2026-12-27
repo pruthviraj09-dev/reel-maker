@@ -5,43 +5,68 @@ import { frameAt, type Plan } from "@/lib/director";
 import { CUTS, SITE_NAMES, wordsFor, type CutId, type Words } from "@/lib/hooks";
 import { mix } from "@/lib/mix";
 import { mostParts, series, split, wantedParts, wordsForPart } from "@/lib/parts";
-import { Frames, framesFor, Renderer, VIBES, type VibeId } from "@/lib/render";
+import { AS_SHOT, CHANGES, clearSpot, directPhotos, LENGTHS, MANY, picturesFor, PHOTO_CUTS, PHOTO_TYPES, photoWords, slidesAt, type One, type PhotoEdit, type Slide } from "@/lib/photos";
+import { Frames, framesFor, photoFrames, Renderer, VIBES, type VibeId } from "@/lib/render";
 import { makeVideo } from "@/lib/save";
 import { backdrop, loadFonts, PLAIN, type Letterings } from "@/lib/lettering";
+import { lineTimes, NO_LYRICS, SINGING, withLyrics, type Lyrics, type Singing } from "@/lib/lyrics";
+import { shapeOf, type Shape } from "@/lib/match";
+import { THEME, THEMES, type ThemeId } from "@/lib/themes";
+import { LyricsPanel } from "./Lyrics";
 import { TextStyle } from "./TextStyle";
+import { Tray } from "./Tray";
 import { GENTLE, LIGHT, MOTION, NO_MARK, type PageMark, type Slider, type Tune } from "@/lib/tune";
 import { builtIn, ENERGY_RATE, readSong, type Song } from "@/lib/song";
-import { frameUrl, thumbUrl, SITE_TYPES, type Film, type SiteType } from "@/lib/types";
+import { frameUrl, smallUrl, thumbUrl, SITE_TYPES, type Film, type PhotoType, type SiteType } from "@/lib/types";
 
-type Edits = { cut: CutId; type: SiteType; vibe: VibeId; effects: boolean; starts: boolean; ends: boolean; text: Letterings; tune: Tune; parts: number; words: Record<string, Partial<Words>>; moved: Record<string, Record<number, number>> };
+type Edits = { theme: ThemeId; loop: boolean; lyrics: Lyrics; about: PhotoType; photo: PhotoEdit; cut: CutId; type: SiteType; vibe: VibeId; effects: boolean; starts: boolean; ends: boolean; text: Letterings; tune: Tune; parts: number; words: Record<string, Partial<Words>>; moved: Record<string, Record<number, number>> };
+const holds = (s: Slide, place: number | null) => place !== null && (s.place === place || !!s.group?.places.includes(place));
 const clock = (s: number) => `${Math.floor(Math.max(s, 0) / 60)}:${(Math.max(s, 0) % 60).toFixed(1).padStart(4, "0")}`;
+const FRESH: Letterings = { opening: PLAIN, ending: PLAIN, lyrics: PLAIN, captions: PLAIN };
 const FIELDS: [keyof Words, string][] = [["first", "First line"], ["second", "Second line"], ["ending", "Last line"], ["link", "Link"]];
 
-export function Editor({ film }: { film: Film }) {
+export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }) {
+  const shots = film.photos;
   const key = `dropcut3:${film.id}`;
-  const [ed, setEd] = useState<Edits>(() => { const base: Edits = { cut: "place", type: film.type, vibe: "cinema", effects: true, starts: true, ends: true, text: { opening: PLAIN, ending: PLAIN }, tune: GENTLE, parts: 0, words: {}, moved: {} }; try { const kept = JSON.parse(localStorage.getItem(key) ?? "{}"); return { ...base, ...kept, tune: { ...GENTLE, ...kept.tune }, text: { opening: { ...PLAIN, ...kept.text?.opening }, ending: { ...PLAIN, ...kept.text?.ending } } }; } catch { return base; } });
+  const [ed, setEd] = useState<Edits>(() => { const base: Edits = { theme: "plain", loop: false, lyrics: NO_LYRICS, about: film.about ?? "moments", photo: AS_SHOT, cut: (shots?.length ?? 0) >= MANY ? "wall" : "place", type: film.type, vibe: "cinema", effects: true, starts: true, ends: true, text: FRESH, tune: GENTLE, parts: 0, words: {}, moved: {} }; try { const kept = JSON.parse(localStorage.getItem(key) ?? "{}"); return { ...base, ...kept, photo: { ...AS_SHOT, ...kept.photo }, tune: { ...GENTLE, ...kept.tune }, text: { opening: { ...PLAIN, ...kept.text?.opening }, ending: { ...PLAIN, ...kept.text?.ending }, lyrics: { ...PLAIN, ...kept.text?.lyrics }, captions: { ...PLAIN, ...kept.text?.captions } } }; } catch { return base; } });
   const change = (x: Partial<Edits>) => setEd((e) => ({ ...e, ...x }));
   useEffect(() => { try { localStorage.setItem(key, JSON.stringify(ed)); } catch { /* storage is full or off */ } }, [ed, key]);
 
   const set = (x: Partial<Tune>) => setEd((e) => ({ ...e, tune: { ...e.tune, ...x } })), { tune } = ed;
   // The page name belongs to the person, not to one film, so every film shares it.
-  const [mark, setMark] = useState<PageMark>(() => { try { return { ...NO_MARK, ...JSON.parse(localStorage.getItem("dropcut:page") ?? "{}") }; } catch { return NO_MARK; } }), [guide, setGuide] = useState(false);
+  const [mark, setMark] = useState<PageMark>(() => { try { return { ...NO_MARK, ...JSON.parse(localStorage.getItem("dropcut:page") ?? "{}") }; } catch { return NO_MARK; } }), [guide, setGuide] = useState(false), [tab, setTab] = useState<"scenes" | "words" | "song" | "save">("scenes");
   useEffect(() => { try { localStorage.setItem("dropcut:page", JSON.stringify(mark)); } catch { /* storage is full or off */ } }, [mark]);
 
   const [song, setSong] = useState<Song | null>(null), [error, setError] = useState(""), [reading, setReading] = useState(true), [pick, setPick] = useState<number | null>(null);
   useEffect(() => { builtIn().then(setSong, (e) => setError(e.message)).finally(() => setReading(false)); }, []);
   // ---------- one reel, or several ----------
-  const wanted = wantedParts(film.frames, ed.type, ed.cut, tune.speed), of = Math.min(ed.parts || wanted, mostParts(film.frames)), [chosen, setPart] = useState(0), part = Math.min(chosen, of - 1), [drops, setDrops] = useState<Record<number, number>>({});
-  const parts = useMemo(() => split(film, of), [film, of]), slotOf = (i: number) => (of > 1 ? `${ed.type}:${ed.cut}:${i + 1}/${of}` : `${ed.type}:${ed.cut}`), slot = slotOf(part);
-  const autoOf = (i: number) => wordsForPart(wordsFor(ed.type, ed.cut, film.url, film.title), ed.cut, i, of), auto = autoOf(part);
+  const wanted = wantedParts(film.frames, ed.cut, tune.speed), of = Math.min(ed.parts || wanted, mostParts(film.frames)), [chosen, setPart] = useState(0), part = Math.min(chosen, of - 1), [drops, setDrops] = useState<Record<number, number>>({});
+  const parts = useMemo(() => split(film, of), [film, of]), slotOf = (i: number) => (shots ? `${ed.about}:${ed.cut}` : of > 1 ? `${ed.type}:${ed.cut}:${i + 1}/${of}` : `${ed.type}:${ed.cut}`), slot = slotOf(part);
+  const autoOf = (i: number) => shots ? photoWords(ed.about, ed.cut, mark.name) : wordsForPart(wordsFor(ed.type, ed.cut, film.url, film.title), ed.cut, i, of), auto = autoOf(part);
   // Anything left blank is filled in for them.
   const wordsOf = (i: number) => ({ ...autoOf(i), ...Object.fromEntries(Object.entries(ed.words[slotOf(i)] ?? {}).filter(([, v]) => v?.trim())) }) as Words, words = wordsOf(part);
-  const plans = useMemo(() => (song ? series({ ...film, type: ed.type }, song, ed.cut, parts, { speed: tune.speed, linger: tune.linger, hand: tune.hand }, (i) => ({ ...wordsOf(i), ...(ed.starts ? {} : { first: "", second: "" }), ...(ed.ends ? {} : { ending: "", link: "" }) }), (i) => ed.moved[slotOf(i)] ?? {}, drops) : []), [film, song, ed.type, ed.cut, ed.words, ed.starts, ed.ends, ed.moved, parts, drops, tune.speed, tune.linger, tune.hand]);
+  const spoken = (i: number) => ({ ...wordsOf(i), ...(ed.starts ? {} : { first: "", second: "" }), ...(ed.ends ? {} : { ending: "", link: "" }) });
+  // What stands out in each photo, worked out once. Match cuts and the placing of words rely on it.
+  const [shapes, setShapes] = useState<Shape[] | null>(null);
+  useEffect(() => {
+    if (!shots?.length) return; let gone = false;
+    void (async () => { const all: Shape[] = []; for (let n = 0; n < shots.length; n++) { const img = await createImageBitmap(await (await fetch(smallUrl(film.id, n))).blob()); all.push(shapeOf(img)); img.close(); if (gone) return; } setShapes(all); })().catch(() => { /* without shapes there are simply no automatic match cuts */ });
+    return () => { gone = true; };
+  }, [film.id, shots]);
+  const plans: Plan[] = useMemo(() => {
+    if (!song || (shots && !shots.length)) return []; const extra = { theme: ed.theme, loop: ed.loop };
+    if (shots) {
+      const p = directPhotos(film, ed.about, song, ed.cut, spoken(0), ed.photo, tune.hand, { ...extra, shapes: shapes ?? undefined });
+      // Lyrics keep off the subject too, and out of the way of any words on the photo itself.
+      return [withLyrics(p, ed.lyrics, song, (t) => { const own = p.texts.find((x) => x.role === "caption" && t >= x.start - .3 && t < x.end + .3), { now } = slidesAt(p, t); return own ? (own.y > .47 ? .25 : .7) : now.group ? .46 : clearSpot(film, now, shapes?.[now.photo]); })];
+    }
+    return series({ ...film, type: ed.type }, song, ed.cut, parts, { speed: tune.speed, linger: tune.linger, hand: tune.hand }, spoken, (i) => ed.moved[slotOf(i)] ?? {}, drops, extra).map((p) => withLyrics(p, ed.lyrics, song));
+  }, [film, shapes, ed.theme, ed.loop, ed.lyrics, ed.about, ed.photo, mark.name, song, ed.type, ed.cut, ed.words, ed.starts, ed.ends, ed.moved, parts, drops, tune.speed, tune.linger, tune.hand]);
   const plan: Plan | null = plans[part] ?? null, dropAt = plan ? plan.songStart + plan.drop : 0;
   const open = (i: number) => { setPart(i); setPick(null); pause(); touched.current = false; };
 
   // ---------- playing ----------
-  const canvas = useRef<HTMLCanvasElement>(null), at = useRef(0), touched = useRef(false), live = useRef({ plan, style: { vibe: ed.vibe, tune, mark, text: ed.text } }); live.current = { plan, style: { vibe: ed.vibe, tune, mark, text: ed.text } };
+  const canvas = useRef<HTMLCanvasElement>(null), at = useRef(0), touched = useRef(false), live = useRef({ plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots } }); live.current = { plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots } };
   const audio = useRef<{ ctx: AudioContext; node: AudioBufferSourceNode | null; from: number; buffer: AudioBuffer | null } | null>(null);
   const [playing, setPlaying] = useState(false), playingRef = useRef(false), [shown, setShown] = useState(0);
   const quiet = () => { const a = audio.current; if (a?.node) { a.node.onended = null; try { a.node.stop(); } catch { /* already ended */ } a.node = null; } };
@@ -62,21 +87,36 @@ export function Editor({ film }: { film: Film }) {
   }, [plan, song, ed.effects]);
 
   useEffect(() => {
-    let r: Renderer, id = 0, last = ""; const frames = new Frames((n) => frameUrl(film.id, n), film.frames, 540, 90);
+    let r: Renderer, id = 0, last = ""; const frames = shots ? photoFrames(film.id, film.frames, true) : new Frames((n) => frameUrl(film.id, n), film.frames, 540, 90);
     try { r = new Renderer(canvas.current!, 540, 960); } catch (e) { setError((e as Error).message); return; }
-    let ready = false; void loadFonts().then(() => { ready = true; });
+    const lost = new Set<number>(); let ready = false; void loadFonts().then(() => { ready = true; });
     const tick = () => {
       id = requestAnimationFrame(tick); const { plan, style } = live.current; if (!plan || !ready) return;
       if (playingRef.current && audio.current) { at.current = audio.current.ctx.currentTime - audio.current.from; if (at.current >= plan.duration) { at.current = 0; sound(0); } setShown(at.current); }
       const t = at.current; if (frames.waiting < 10) for (let j = 0; j < 20; j++) for (const n of framesFor(plan, t + j / 30, 3, style.tune.blur)) if (frames.waiting < 14) frames.want(n).catch(() => {});
+      // Groups need many pictures at once, so fetch those early.
+      if (plan.slides && frames.waiting < 4) { const n = plan.slides.filter((s) => s.group).flatMap((s) => picturesFor(plan, s, 0)).find((n) => !frames.get(n) && !lost.has(n)); if (n !== undefined) frames.want(n).catch(() => lost.add(n)); }
       const need = framesFor(plan, t, 3, style.tune.blur), have = need.every((n) => frames.get(n)), sign = `${t}|${JSON.stringify(style)}|${have}`;
-      if (sign === last && last && lastPlan === plan) return; last = sign; lastPlan = plan; r.draw(plan, style, t, (n) => frames.near(n), 3);
+      if (sign === last && last && lastPlan === plan) return; last = sign; lastPlan = plan; r.draw(plan, style, t, (n) => (shots ? frames.get(n) ?? (n >= film.frames * 2 ? frames.near(n) : null) : frames.near(n)), 3);
     }; let lastPlan: unknown = null; tick();
     return () => { cancelAnimationFrame(id); frames.close(); r.dispose(); quiet(); playingRef.current = false; };
   }, [film]);
   useEffect(() => () => { void audio.current?.ctx.close(); audio.current = null; }, []);
   const toggle = useRef(() => {}); toggle.current = () => (playing ? pause() : void play());
   useEffect(() => { const f = (e: KeyboardEvent) => { if (e.code === "Space" && !(e.target as HTMLElement).closest("input,button,select,summary,a")) { e.preventDefault(); toggle.current(); } }; addEventListener("keydown", f); return () => removeEventListener("keydown", f); }, []);
+
+  // ---------- moving words by dragging them on the preview ----------
+  const photo = shots && pick !== null ? (ed.photo.order ?? shots.map((_, i) => i))[pick] : undefined, one: One | undefined = photo !== undefined ? ed.photo.each[photo] : undefined, held = useRef<{ x: number; y: number; atX: number; atY: number; moved: boolean } | null>(null);
+  const spoke = plan?.texts.find((x) => x.role === "caption" && x.text === one?.say?.trim() && shown >= x.start - .05 && shown <= x.end);
+  // While somebody types, the preview waits at the moment when all of their words are up.
+  const typed = photo !== undefined ? plan?.texts.find((x) => x.role === "caption" && x.text === one?.say?.trim()) : undefined, ready = typed ? Math.max(typed.end - .16, typed.start) : null;
+  useEffect(() => { if (ready !== null && !playingRef.current) seek(ready); }, [ready, photo]);
+  const grip = {
+    onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => { held.current = { x: e.clientX, y: e.clientY, atX: spoke?.x ?? .5, atY: spoke?.y ?? .5, moved: false }; if (spoke) e.currentTarget.setPointerCapture(e.pointerId); },
+    onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => { const h = held.current; if (!h || !spoke || photo === undefined) return; const b = e.currentTarget.getBoundingClientRect(), dx = (e.clientX - h.x) / b.width, dy = (e.clientY - h.y) / b.height; if (!h.moved && Math.hypot(dx, dy) < .015) return; h.moved = true; if (playing) pause(); adjust({ each: { ...ed.photo.each, [photo]: { ...one, sayX: Math.min(Math.max(h.atX + dx, .1), .9), sayY: Math.min(Math.max(h.atY + dy, .16), .8) } } }); },
+    onPointerCancel: () => { held.current = null; },
+    onClick: () => { const moved = held.current?.moved; held.current = null; if (!moved) toggle.current(); },
+  };
 
   // ---------- song and saving ----------
   async function choose(file?: File) { if (!file) return; setReading(true); setError(""); try { setSong(await readSong(file)); setDrops({}); } catch (e) { setError((e as Error).message); } setReading(false); }
@@ -88,8 +128,8 @@ export function Editor({ film }: { film: Film }) {
     try {
       for (const [done, i] of which.entries()) {
         const plan = plans[i], sound = withSong || ed.effects ? await mix(plan, withSong ? song : null, ed.effects) : null;
-        const blob = await makeVideo({ film, plan, style: { vibe: ed.vibe, tune, mark, text: ed.text }, audio: sound, progress: (x) => setSaving((done + x) / which.length), stopped: () => cancel.current }); if (!blob) break;
-        const url = `/api/films/${film.id}/reels/${ed.cut}-${ed.vibe}${of > 1 ? `-part${i + 1}of${of}` : ""}${withSong ? "" : "-no-song"}.mp4`, r = await fetch(url, { method: "PUT", body: blob }), d = await r.json(); if (!r.ok) throw new Error(d.error);
+        const blob = await makeVideo({ film, plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots }, audio: sound, progress: (x) => setSaving((done + x) / which.length), stopped: () => cancel.current }); if (!blob) break;
+        const url = `/api/films/${film.id}/reels/${ed.theme === "plain" ? ed.cut : ed.theme}-${ed.vibe}${ed.loop ? "-loop" : ""}${shots ? `-${Math.round(plan.duration)}s` : ""}${of > 1 ? `-part${i + 1}of${of}` : ""}${withSong ? "" : "-no-song"}.mp4`, r = await fetch(url, { method: "PUT", body: blob }), d = await r.json(); if (!r.ok) throw new Error(d.error);
         setSaved((s) => [...s, { url, path: d.path, name: of > 1 ? `Part ${i + 1}` : "the reel", start: withSong ? null : plan.songStart }]);
       }
     } catch (e) { setError((e as Error).message); }
@@ -99,30 +139,46 @@ export function Editor({ film }: { film: Film }) {
 
   const stop = pick !== null && plan ? plan.stops[pick] ?? null : null, now = plan ? frameAt(plan, shown) : null, peaks = song ? song.energy : [];
   const move = (v: number) => pick !== null && change({ moved: { ...ed.moved, [slot]: { ...ed.moved[slot], [pick]: v } } });
-  const fields = (a: number, b: number) => FIELDS.slice(a, b).map(([k, name]) => <label key={k}>{name}<input value={ed.words[slot]?.[k] ?? ""} placeholder={auto[k]} maxLength={70} onChange={(e) => change({ words: { ...ed.words, [slot]: { ...ed.words[slot], [k]: e.target.value } } })} /></label>);
-  const sheet = 20;
+  const fields = (a: number, b: number) => FIELDS.slice(a, b).map(([k, name]) => <label key={k}>{shots && k === "link" ? "Your page" : name}<input value={ed.words[slot]?.[k] ?? ""} placeholder={auto[k] || (k === "link" ? "@yourpage" : "")} maxLength={70} onChange={(e) => change({ words: { ...ed.words, [slot]: { ...ed.words[slot], [k]: e.target.value } } })} /></label>);
+  const sheet = 20, adjust = (x: Partial<PhotoEdit>) => setEd((e) => ({ ...e, photo: { ...e.photo, ...x } })), cells = plan?.slides?.filter((s) => s.place >= 0);
+  const knob = (k: "drift" | "length", name: string) => <label className="slide"><span>{name}<b>{Math.round(ed.photo[k] * 100)}</b></span><input type="range" min={0} max={1} step={.01} value={ed.photo[k]} onDoubleClick={() => adjust({ [k]: AS_SHOT[k] })} onChange={(e) => adjust({ [k]: +e.target.value })} /></label>;
   const readout = ([k]: Slider, v: number) => (k === "speed" ? `${v.toFixed(2)}x` : `${Math.round(v * 100)}`);
   const sliders = (list: Slider[]) => list.map((s) => <label key={s[0]} className="slide"><span>{s[1]}<b>{readout(s, tune[s[0]])}</b></span><input type="range" min={s[2]} max={s[3]} step={.01} value={tune[s[0]]} onDoubleClick={() => set({ [s[0]]: GENTLE[s[0]] })} onChange={(e) => set({ [s[0]]: +e.target.value })} /></label>);
 
+  // On a phone the preview stays put and these switch what is under it. Wider screens show everything at once.
+  const goTo = (i: number | null) => { setPick(i); const s = plan?.stops[i ?? pick ?? 0]; if (s) { if (playing) pause(); seek((s.start + s.end) / 2); } }, scenes = plan?.stops.length ?? 0;
+  const TABS = [["scenes", shots ? "Photos" : "Scenes"], ["words", "Words"], ["song", "Song and look"], ["save", "Save"]] as const;
+  const head = useRef<HTMLElement>(null), show = (t: typeof tab) => { setTab(t); if (matchMedia("(max-width:900px)").matches) scrollTo(0, Math.min(scrollY, (head.current?.offsetTop ?? 0) + (head.current?.offsetHeight ?? 0))); };
   return (
-    <main className="edit">
-      <header className="top"><Link href="/" className="mark">Dropcut</Link><span className="name">{film.title}</span>{film.notes.length > 0 && <span className="note">{film.notes.join(" ")}</span>}</header>
+    <main className="edit" data-tab={tab}>
+      <header className="top" ref={head}><Link href="/" className="mark">Dropcut</Link><span className="name">{film.title}</span>{film.notes.length > 0 && <span className="note">{film.notes.join(" ")}</span>}</header>
 
       <section className="side" aria-label="Cut and words">
-        <fieldset className="cuts"><legend>Cut</legend>{CUTS.map((c) => <label key={c.id}><input type="radio" name="cut" checked={ed.cut === c.id} onChange={() => { change({ cut: c.id }); open(0); at.current = 0; }} /><span><b>{c.name}</b>{c.about}</span></label>)}</fieldset>
+        <fieldset className="cuts"><legend>{shots ? "Opening style" : "Cut"}</legend>{ed.theme !== "plain" && <p className="hint">Your theme has its own opening and ending. {shots ? "This only picks the suggested words." : "This sets the pace and the suggested words."}</p>}{(shots ? PHOTO_CUTS : CUTS).map((c) => <label key={c.id}><input type="radio" name="cut" checked={ed.cut === c.id} onChange={() => { change({ cut: c.id }); open(0); at.current = 0; }} /><span><b>{c.name}</b>{c.about}</span></label>)}</fieldset>
+        {shots && <fieldset className="vibes"><legend>Transition</legend>{([["auto", "Mixed for you"], ...CHANGES] as [PhotoEdit["change"], string][]).map(([id, name]) => <label key={id}><input type="radio" name="change" checked={ed.photo.change === id} onChange={() => { adjust({ change: id }); const s = plan?.slides?.filter((x) => x.place >= 0)[1]; if (s && id !== "auto" && !playing) seek(s.start); }} /><span>{name}</span></label>)}</fieldset>}
         <div className="words">
-          <label>Site is about<select value={ed.type} onChange={(e) => { change({ type: e.target.value as SiteType }); open(0); }}>{SITE_TYPES.map((t) => <option key={t} value={t}>{SITE_NAMES[t]}</option>)}</select></label>
+          {shots ? <><label>Length<select value={ed.photo.seconds} onChange={(e) => adjust({ seconds: +e.target.value })}>{LENGTHS.map((s) => <option key={s} value={s}>{s} seconds</option>)}</select></label>
+            {shots.length >= MANY && <label className="check together"><input type="checkbox" checked={ed.photo.together} onChange={(e) => adjust({ together: e.target.checked })} />Show some photos together</label>}
+            <label>Photos of<select value={ed.about} onChange={(e) => { change({ about: e.target.value as PhotoType }); open(0); }}>{PHOTO_TYPES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></>
+          : <label>Site is about<select value={ed.type} onChange={(e) => { change({ type: e.target.value as SiteType }); open(0); }}>{SITE_TYPES.map((t) => <option key={t} value={t}>{SITE_NAMES[t]}</option>)}</select></label>}
           {mostParts(film.frames) > 1 && <label>Number of reels<select value={ed.parts} onChange={(e) => { change({ parts: +e.target.value }); open(0); }}><option value={0}>Automatic ({wanted})</option>{Array.from({ length: mostParts(film.frames) }, (_, i) => <option key={i} value={i + 1}>{i ? `${i + 1} parts` : "1 reel"}{i + 1 < wanted ? ", faster" : ""}</option>)}</select></label>}
           <label className="check switch"><input type="checkbox" checked={ed.starts} onChange={(e) => { change({ starts: e.target.checked }); touched.current = false; }} />Opening</label>
-          {ed.starts ? <>{fields(0, 2)}<details><summary>Style the opening</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.opening} change={(x) => change({ text: { ...ed.text, opening: { ...ed.text.opening, ...x } } })} /></details></> : <p className="hint">No opening. The reel starts straight on the site.</p>}
+          {ed.starts ? <>{fields(0, 2)}<details><summary>Style the opening</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.opening} change={(x) => change({ text: { ...ed.text, opening: { ...ed.text.opening, ...x } } })} /></details></> : <p className="hint">No opening. The reel starts straight on {shots ? "the first photo" : "the site"}.</p>}
+          {shots && Object.values(ed.photo.each).some((o) => o.say) && <details id="photo-words"><summary>Style the words on photos</summary>
+            <label className="pickone">How they appear<select value={ed.photo.how} onChange={(e) => adjust({ how: e.target.value as Singing })}>{SINGING.map(([id, name]) => <option key={id} value={id}>{id === "fill" ? "Fill in word by word" : name}</option>)}</select></label>
+            {photo !== undefined && one?.say && <label className="check"><input type="checkbox" checked={!!one.look} onChange={(e) => adjust({ each: { ...ed.photo.each, [photo]: { ...one, look: e.target.checked ? ed.text.captions : undefined } } })} />Style only the photo I picked</label>}
+            <TextStyle back={null} value={one?.look ?? ed.text.captions} change={(x) => (one?.look && photo !== undefined ? adjust({ each: { ...ed.photo.each, [photo]: { ...one, look: { ...one.look, ...x } } } }) : change({ text: { ...ed.text, captions: { ...ed.text.captions, ...x } } }))} /></details>}
           <label className="check switch"><input type="checkbox" checked={ed.ends} onChange={(e) => change({ ends: e.target.checked })} />Ending</label>
-          {ed.ends ? <>{fields(2, 4)}<details><summary>Style the ending</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.ending} change={(x) => change({ text: { ...ed.text, ending: { ...ed.text.ending, ...x } } })} /></details></> : <p className="hint">No ending. The reel finishes on the last scene.</p>}
+          {ed.ends ? <>{fields(2, 4)}<details><summary>Style the ending</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.ending} change={(x) => change({ text: { ...ed.text, ending: { ...ed.text.ending, ...x } } })} /></details></> : <p className="hint">No ending. The reel finishes on the last {shots ? "photo" : "scene"}.</p>}
+          <label className="check loop"><input type="checkbox" checked={ed.loop} onChange={(e) => change({ loop: e.target.checked })} />Loop with no visible join</label>
+          {ed.loop && <p className="hint">The last scene carries on under your first words, and the song stays on the beat.</p>}
         </div>
       </section>
 
       <section className="stage" aria-label="Preview">
+        <nav className="tabs" aria-label="Editor sections">{TABS.map(([id, name]) => <button key={id} aria-pressed={tab === id} onClick={() => show(id)}>{name}</button>)}</nav>
         {of > 1 && <div className="parts" role="group" aria-label="Parts">{every.map((i) => <button key={i} aria-pressed={i === part} onClick={() => open(i)}>Part {i + 1}</button>)}</div>}
-        <div className="screen"><canvas ref={canvas} onClick={() => toggle.current()} aria-label="Reel preview" />{guide && <div className="guide" aria-hidden="true"><i>Instagram covers this</i><i>Instagram covers this</i><i /></div>}</div>
+        <div className="screen"><canvas ref={canvas} {...grip} className={spoke ? "grab" : undefined} aria-label={spoke ? "Reel preview. Drag the words to move them." : "Reel preview"} />{guide && <div className="guide" aria-hidden="true"><i>Instagram covers this</i><i>Instagram covers this</i><i /></div>}</div>
         <div className="run"><button className="plain" onClick={() => toggle.current()} disabled={!plan}>{playing ? "Pause" : "Play"}</button><span>{clock(shown)} of {clock(plan?.duration ?? 0)}</span><label className="check"><input type="checkbox" checked={guide} onChange={(e) => setGuide(e.target.checked)} />Show what Instagram covers</label></div>
       </section>
 
@@ -132,19 +188,22 @@ export function Editor({ film }: { film: Film }) {
           <h2>Song</h2>
           <p className="track">{reading ? "Listening for the beat" : song?.name}{song && !reading && <span>{Math.round(song.bpm)} BPM</span>}</p>
           {song && <div className="wave"><svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={`M0 100${peaks.map((p, i) => `L${i} ${100 - p * 92}`).join("")}L${peaks.length} 100Z`} /></svg><i style={{ left: `${dropAt * ENERGY_RATE / peaks.length * 100}%` }} /><input type="range" min={0} max={song.buffer.duration} step={.1} value={dropAt} onChange={(e) => setDrop(+e.target.value)} aria-label="Where the song drops" aria-valuetext={clock(dropAt)} /></div>}
-          {song && <p className="hint">{of > 1 ? `Part ${part + 1}` : "The world"} opens at {clock(dropAt)}. Drag the red line to move it.</p>}
+          {song && <p className="hint">{of > 1 ? `Part ${part + 1}` : shots ? "The first photo" : "The world"} opens at {clock(dropAt)}. Drag the red line to move it.</p>}
           <label className="plain file">Use your own song<input type="file" accept="audio/*" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></label>
           <label className="check"><input type="checkbox" checked={ed.effects} onChange={(e) => change({ effects: e.target.checked })} />Add hits and whooshes</label>
         </div>
-        <fieldset className="vibes"><legend>Look</legend>{VIBES.map((v) => <label key={v.id} title={v.about}><input type="radio" name="vibe" checked={ed.vibe === v.id} onChange={() => change({ vibe: v.id })} /><span>{v.name}</span></label>)}</fieldset>
+        <fieldset className="vibes"><legend>Look</legend>{VIBES.map((v) => <label key={v.id} title={v.about}><input type="radio" name="vibe" checked={ed.vibe === v.id} onChange={() => change({ vibe: v.id })} /><span>{shots && v.id === "clean" ? "Untouched" : v.name}</span></label>)}</fieldset>
+        <fieldset className="vibes"><legend>Theme</legend>{THEMES.map((x) => <label key={x.id} title={x.about}><input type="radio" name="theme" checked={ed.theme === x.id} onChange={() => { change({ theme: x.id, vibe: x.id === "plain" ? "cinema" : THEME[x.id].vibe }); touched.current = false; }} /><span>{x.name}</span></label>)}</fieldset>
+        <details><summary>Lyrics on the beat</summary>{plan && song && <><LyricsPanel value={ed.lyrics} change={(x) => change({ lyrics: { ...ed.lyrics, ...x } })} times={lineTimes(ed.lyrics, plan, song)} start={() => { seek(Math.max(plan.drop - 2, 0)); void play(); }} now={() => (audio.current ? audio.current.ctx.currentTime - audio.current.from : 0) + plan.songStart} stop={pause} jump={(x) => { if (playing) pause(); seek(Math.min(Math.max(x - plan.songStart + .5, 0), plan.duration - .1)); }} />
+          {ed.lyrics.text.trim() && <details><summary>Style the lyrics</summary><TextStyle back={null} value={ed.text.lyrics} change={(x) => change({ text: { ...ed.text, lyrics: { ...ed.text.lyrics, ...x } } })} /></details>}</>}</details>
         <details><summary>Page name</summary><div className="group">
           <input value={mark.name} maxLength={40} placeholder="@yourpage" onChange={(e) => setMark({ ...mark, name: e.target.value })} aria-label="Page name shown on the reel" spellCheck={false} />
           <div className="two"><label className="check"><input type="radio" name="mark" checked={mark.mode === "float"} onChange={() => setMark({ ...mark, mode: "float" })} />Floats around</label><label className="check"><input type="radio" name="mark" checked={mark.mode === "still"} onChange={() => setMark({ ...mark, mode: "still" })} />Stays still</label></div>
           <label className="slide"><span>Strength<b>{Math.round(mark.strength * 100)}</b></span><input type="range" min={0} max={1} step={.01} value={mark.strength} onChange={(e) => setMark({ ...mark, strength: +e.target.value })} /></label>
         </div></details>
-        <details><summary>Scroll and camera</summary><div className="group">{sliders(MOTION)}<label className="check"><input type="checkbox" checked={tune.bar} onChange={(e) => set({ bar: e.target.checked })} />Show a scroll bar</label></div></details>
+        <details><summary>{shots ? "Movement" : "Scroll and camera"}</summary><div className="group">{shots ? <>{knob("drift", "Drift across photos")}{knob("length", "Transition length")}{sliders(MOTION.filter(([k]) => k === "hand" || k === "blur"))}</> : <>{sliders(MOTION)}<label className="check"><input type="checkbox" checked={tune.bar} onChange={(e) => set({ bar: e.target.checked })} />Show a scroll bar</label></>}</div></details>
         <details><summary>Light and beat</summary><div className="group">{sliders(LIGHT)}</div></details>
-        <button className="reset" onClick={() => { change({ tune: GENTLE, text: { opening: PLAIN, ending: PLAIN }, starts: true, ends: true, parts: 0, words: { ...ed.words, [slot]: {} }, moved: { ...ed.moved, [slot]: {} } }); setDrops({}); open(0); }}>Go back to the automatic edit</button>
+        <button className="reset" onClick={() => { change({ photo: { ...AS_SHOT, seconds: ed.photo.seconds, each: Object.fromEntries(Object.entries(ed.photo.each).flatMap(([n, o]) => (o.say ? [[n, { say: o.say }]] : []))) }, tune: GENTLE, text: FRESH, theme: "plain", loop: false, starts: true, ends: true, parts: 0, words: { ...ed.words, [slot]: {} }, moved: { ...ed.moved, [slot]: {} } }); setDrops({}); open(0); }}>Go back to the automatic edit</button>
         </div>
         <div className="save">
           {saving !== null ? <><progress value={saving} max={1} aria-label="Saving" /><button className="plain" onClick={() => { cancel.current = true; }}>Cancel, {Math.round(saving * 100)}% saved</button></>
@@ -159,14 +218,17 @@ export function Editor({ film }: { film: Film }) {
         <div className="reel">
           <div className="lane">
             {plan.drop > 0 && <div className="black" style={{ flexGrow: plan.drop }}><span>{words.first} {words.second}</span></div>}
-            {(plan.stops.length ? plan.stops : Array.from({ length: 10 }, (_, i) => { const n = (plan.endingAt - plan.drop) / 10, start = plan.drop + i * n; return { start, end: start + n }; })).map((s, i, all) => {
+            {cells ? cells.map((s, i) => <button key={i} className={holds(s, pick) ? "cell picked" : "cell"} style={{ flexGrow: Math.min(s.end, plan.endingAt) - Math.max(s.start, plan.drop), backgroundImage: `url("${thumbUrl(film.id, s.group ? s.group.photos[0] : s.photo)}")` }} aria-label={s.group ? `${s.group.photos.length} photos together, ${clock(s.start)}` : `Photo ${s.place + 1}, ${clock(s.start)}`} aria-pressed={holds(s, pick)} onClick={() => { setPick(s.place); if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); }}>{s.group && <span>{s.group.photos.length} photos</span>}</button>)
+            : (plan.stops.length ? plan.stops : Array.from({ length: 10 }, (_, i) => { const n = (plan.endingAt - plan.drop) / 10, start = plan.drop + i * n; return { start, end: start + n }; })).map((s, i, all) => {
               const until = all[i + 1]?.start ?? plan.endingAt, at = Math.round(frameAt(plan, (s.start + s.end) / 2)?.frame ?? 0), style = { flexGrow: until - s.start, backgroundImage: `url("${thumbUrl(film.id, at)}")` };
-              return plan.stops.length ? <button key={i} className={pick === i ? "cell picked" : "cell"} style={style} aria-label={`Scene ${i + 1}`} aria-pressed={pick === i} onClick={() => { setPick(pick === i ? null : i); if (playing) pause(); seek((s.start + s.end) / 2); }} /> : <div key={i} className="cell" style={style} />;
+              return plan.stops.length ? <button key={i} className={pick === i ? "cell picked" : "cell"} style={style} aria-label={`Scene ${i + 1}`} aria-pressed={pick === i} onClick={() => goTo(pick === i ? null : i)} /> : <div key={i} className="cell" style={style} />;
             })}
             <div className="black" style={{ flexGrow: plan.duration - plan.endingAt }}><span>{ed.ends && words.ending}</span></div>
           </div>
+          <i className="line" style={{ left: `calc(6.5px + (100% - 13px) * ${Math.min(shown / plan.duration, 1)})` }} />
           <input className="head" type="range" min={0} max={plan.duration} step={1 / 30} value={shown} onChange={(e) => seek(+e.target.value)} aria-label="Playhead" aria-valuetext={clock(shown)} />
         </div>
+        {shots ? <Tray style={() => { setTab("words"); setTimeout(() => { const d = document.getElementById("photo-words") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary")?.focus({ preventScroll: true }); } }); }} film={film} edit={ed.photo} change={adjust} pick={pick} setPick={(i) => { setPick(i); const s = i !== null && cells?.find((s) => holds(s, i)); if (s) { if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); } }} grown={grown} shapes={shapes} grouped={!!cells?.find((s) => holds(s, pick))?.group} left={(plan as Plan & { left?: number }).left ?? 0} say={setError} /> : <>
         <div className="sheet">
           {Array.from({ length: sheet }, (_, i) => <img key={i} src={thumbUrl(film.id, Math.round(i / (sheet - 1) * (film.frames - 1)))} alt="" decoding="async" />)}
           {of > 1 && <><i className="off" style={{ left: 0, width: `${parts[part].from / film.frames * 100}%` }} /><i className="off" style={{ right: 0, width: `${(1 - (parts[part].to + 1) / film.frames) * 100}%` }} /></>}
@@ -174,7 +236,8 @@ export function Editor({ film }: { film: Film }) {
           {now && !stop && <i className="here" style={{ left: `${now.frame / film.frames * 100}%` }} />}
           {stop && <input type="range" min={0} max={film.frames - 1} step={3} value={(stop.from + stop.to) / 2} onChange={(e) => move(+e.target.value - (stop.to - stop.from) / 2)} aria-label={`Where scene ${pick! + 1} slows down`} />}
         </div>
-        <p className="hint">{stop ? "Drag along the film to slow down somewhere else." : plan.stops.length ? "The scroll never cuts. Pick a scene to change where it slows down." : "This cut scrolls at an even pace."}</p>
+        {scenes > 1 && <div className="step"><button className="plain" disabled={pick === 0} onClick={() => goTo(pick === null ? 0 : pick - 1)}>Previous scene</button><button className="plain" disabled={pick === scenes - 1} onClick={() => goTo(pick === null ? 0 : pick + 1)}>Next scene</button></div>}
+        <p className="hint">{stop ? "Drag along the film to slow down somewhere else." : plan.stops.length ? "The scroll never cuts. Pick a scene to change where it slows down." : "This cut scrolls at an even pace."}</p></>}
       </section>}
     </main>
   );

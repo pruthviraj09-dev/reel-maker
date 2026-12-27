@@ -11,7 +11,7 @@ export type Lettering = {
   back: string;
 };
 export const PLAIN: Lettering = { font: "auto", size: 1, color: "#ffffff", weight: "auto", slant: "auto", caps: "auto", align: "center", letter: 0, line: 1.2, height: 0, shadow: .5, mark: false, markColor: "#d62a17", back: "" };
-export type Letterings = { opening: Lettering; ending: Lettering };
+export type Letterings = { opening: Lettering; ending: Lettering; lyrics: Lettering; captions: Lettering };
 
 const FAMILY: Record<Exclude<FontId, "auto">, { name: string; css: string; regular: number; bold: number; scale: number }> = {
   elegant: { name: "Elegant", css: `"Bodoni Moda"`, regular: 500, bold: 800, scale: 1 },
