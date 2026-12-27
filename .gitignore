@@ -1,0 +1,6 @@
+node_modules
+library
+.next
+next-env.d.ts
+*.tsbuildinfo
+AGENTS.md
