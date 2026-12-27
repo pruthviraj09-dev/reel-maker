@@ -20,17 +20,22 @@ const HOOKS: Record<OpenId, [string, string, string]> = {
 export const castWords = (o: OpenId, page: string): Words => ({ first: HOOKS[o][0], second: HOOKS[o][1], ending: HOOKS[o][2], link: page.trim() });
 
 /** Choices for one line. Anything left out is chosen from what the line says. */
-export type Cue = { pose?: number; place?: PlaceId; weather?: Weather; near?: boolean };
+export type Cue = { pose?: number; place?: PlaceId; weather?: Weather; near?: boolean; into?: Into };
 export type CastEdit = { open: OpenId; seconds: number;
   /** Words drawn into the scene, or on top of the picture. */
   words: "world" | "front"; lips: boolean; energy: number;
   /** The picture used in the circle, and what somebody said a picture shows. */
   face: number | null; does: Record<number, Doing>;
   /** The line the reel begins with. Null starts at the chorus. */
-  first: number | null; each: Record<string, Cue> };
-export const AS_CAST: CastEdit = { open: "wakes", seconds: DEFAULT_CAST_LENGTH, words: "world", lips: true, energy: .6, face: null, does: {}, first: null, each: {} };
+  first: number | null; each: Record<string, Cue>;
+  /** How scenes change. Auto picks one to suit each line. */
+  change: "auto" | Into };
+export const AS_CAST: CastEdit = { open: "wakes", seconds: DEFAULT_CAST_LENGTH, words: "world", lips: true, energy: .6, face: null, does: {}, first: null, each: {}, change: "auto" };
 
-export type Into = "none" | "cut" | "whip" | "zoom" | "iris" | "flash";
+export type Into = "none" | "cut" | "fade" | "swipe" | "zoom" | "circle" | "heart" | "dots" | "stripes" | "paint" | "glitch" | "flash";
+export const SCENE_CHANGES: [Into, string][] = [["fade", "Soft fade"], ["swipe", "Swipe"], ["zoom", "Zoom"], ["circle", "Circle"], ["heart", "Heart"], ["dots", "Comic dots"], ["stripes", "Stripes"], ["paint", "Paint drip"], ["glitch", "Glitch"], ["flash", "Flash"], ["cut", "Straight cut"]];
+/** What suits a mood, before going round the rest. */
+const SUITS: Partial<Record<Mood, Into>> = { love: "heart", sad: "fade", dreamy: "fade", hype: "glitch" };
 export type Move = "in" | "out" | "left" | "right" | "up";
 export type Act = { key: string; start: number; end: number; line: string; pose: number; does: Doing; frame: Pose["frame"];
   /** A calm version of the same picture, shown until the word that changes their face. */
@@ -89,7 +94,7 @@ export function directCast(film: Film, song: Song, words: Words, edit: CastEdit,
   // ---------- what each scene feels like ----------
   const loudest = Math.max(...song.energy, .01), loudAt = (a: number, b: number) => { const e = song.energy.slice(Math.max(Math.floor((plan.songStart + a) * ENERGY_RATE), 0), Math.max(Math.ceil((plan.songStart + b) * ENERGY_RATE), 1)); return e.length ? e.reduce((x, y) => x + y, 0) / e.length / loudest : .5; };
   const words0 = parts.map((p) => read(p.line)), song0 = all.reduce((sum, l) => add(sum, read(l).tags, 1 / Math.max(all.length, 1)), {} as Partial<Record<Tag, number>>), mood0 = Object.fromEntries(MOODS.map((m) => [m, song0[m] ?? 0])) as Record<Mood, number>;
-  const used: number[] = [], places: PlaceId[] = [], list: Act[] = [], INTO: Into[] = ["zoom", "cut", "whip", "iris", "cut", "whip"], MOVE: Move[] = ["in", "right", "out", "left", "up"], seed = [...film.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
+  const used: number[] = [], places: PlaceId[] = [], list: Act[] = [], INTO: Into[] = ["circle", "stripes", "dots", "swipe", "paint", "zoom"], MOVE: Move[] = ["in", "right", "out", "left", "up"], seed = [...film.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7);
   parts.forEach((p, i) => {
     const tags = { ...words0[i].tags }, loud = loudAt(p.start, p.end), own = edit.each[p.key] ?? {}, before = words0[i - 1]; for (const m of MOODS) tags[m] = (tags[m] ?? 0) + (before?.tags[m] ?? 0) * .25 + mood0[m] * .9;
     // A place picked by hand sets the mood too.
@@ -107,7 +112,7 @@ export function directCast(film: Film, song: Song, words: Words, edit: CastEdit,
     // The same drawing with a plain face, so the change of expression can be seen happening.
     const twins = frame === "close" && does !== "stand" && does !== "listen" ? cast.map((_, n) => n).filter((n) => cast[n].frame === "close" && doingIn(cast, edit, n) === "stand" && sameClothes(cast[n], cast[pose])).sort((a, b) => cast[b].h - cast[a].h) : [];
     used.push(pose); places.push(where);
-    list.push({ key: p.key, start: p.start, end: p.end, line: p.line, pose, does, frame, ...(twins.length && p.end - p.start > 1.5 ? { calm: twins[0] } : {}), turn, place: where, weather, mood, night: (tags.night ?? 0) >= (tags.day ?? 0) && mood !== "happy", move: MOVE[(i * 2 + seed) % 5], into: i === 0 ? "none" : p.nth === 1 ? "cut" : loud > .8 && i % 3 === 2 ? "flash" : INTO[(i - 1 + seed) % INTO.length], way: i % 2 ? -1 : 1, near: own.near ?? (p.nth === 1 && frame !== "ride"), loud });
+    list.push({ key: p.key, start: p.start, end: p.end, line: p.line, pose, does, frame, ...(twins.length && p.end - p.start > 1.5 ? { calm: twins[0] } : {}), turn, place: where, weather, mood, night: (tags.night ?? 0) >= (tags.day ?? 0) && mood !== "happy", move: MOVE[(i * 2 + seed) % 5], into: i === 0 ? "none" : own.into ?? (edit.change !== "auto" ? edit.change : p.nth === 1 ? "cut" : loud > .8 && i % 3 === 2 ? "flash" : SUITS[mood] && list.at(-1)!.into !== SUITS[mood] ? SUITS[mood]! : INTO[(i - 1 + seed) % INTO.length]), way: i % 2 ? -1 : 1, near: own.near ?? (p.nth === 1 && frame !== "ride"), loud });
   });
   return { ...plan, acts: { list, open: edit.open, face: faceIn(cast, edit), title: song.name, lips: edit.lips, energy: edit.energy, seed } };
 }

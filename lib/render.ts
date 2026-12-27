@@ -9,6 +9,7 @@ import { backdrop, cased, face, type Lettering, type Letterings } from "./letter
 import type { PageMark, Tune } from "./tune.ts";
 import type { Troupe } from "./puppet.ts";
 import { Theatre } from "./theatre.ts";
+import { Walker } from "./walker.ts";
 import { clipUrl, FPS, frameUrl, smallUrl, type Photo, type Pose } from "./types.ts";
 
 export type VibeId = "cinema" | "dream" | "night" | "clean";
@@ -79,6 +80,9 @@ function motion(x: Text, count: number) {
 const COPY = `#version 300 es
 precision highp float; in vec2 v; out vec4 o; uniform sampler2D s; uniform float part; void main(){ o=vec4(texture(s,v).rgb,part); }`;
 
+const OVER = `#version 300 es
+precision highp float; in vec2 v; out vec4 o; uniform sampler2D s; void main(){ o=texture(s,v); }`;
+
 const clamp = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b), out3 = (x: number) => 1 - (1 - clamp(x)) ** 3;
 
 export class Renderer {
@@ -93,7 +97,7 @@ export class Renderer {
       for (const [k, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]] as const) { const s = gl.createShader(k)!; gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader"); gl.attachShader(p, s); }
       gl.linkProgram(p); return p;
     };
-    this.grade = program(FRAG); this.copy = program(COPY); gl.bindVertexArray(gl.createVertexArray()); gl.viewport(0, 0, w, h); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.grade = program(FRAG); this.copy = program(COPY); this.over = program(OVER); gl.bindVertexArray(gl.createVertexArray()); gl.viewport(0, 0, w, h); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     for (let i = 0; i < gl.getProgramParameter(this.grade, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(this.grade, i)!.name; this.u[n] = gl.getUniformLocation(this.grade, n); }
     this.part = gl.getUniformLocation(this.copy, "part");
     this.makeRoom = () => new Darkroom(gl, program(PRINT));
@@ -103,7 +107,7 @@ export class Renderer {
   }
   private room: Darkroom | null = null; private makeRoom: () => Darkroom;
   private back = "#000000"; private look!: Lettering; private exposed = false; private stage: Stage3D | null = null; private veil = document.createElement("canvas"); private tiny = document.createElement("canvas");
-  dispose() { this.stage?.dispose(); this.theatre?.dispose(); this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
+  dispose() { this.stage?.dispose(); this.theatre?.dispose(); this.walker?.dispose(); this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
   /** Averages several filmed frames into one picture. This is what gives fast scrolling its motion blur. */
   private expose(list: { img: ImageBitmap; weight: number }[]) {
     const { gl } = this; gl.useProgram(this.copy); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.bindTexture(gl.TEXTURE_2D, this.one); gl.enable(gl.BLEND); let total = 0;
@@ -117,6 +121,13 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sum); if (ok) gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade); return ok;
   }
 
+  private walker: Walker | null = null; private over: WebGLProgram;
+  /** Puts the character into the filmed picture, so the camera and the grade treat both alike. */
+  private join(plan: Plan, t: number, style: Style) {
+    if (!style.troupe) return; this.walker ??= new Walker(this.w, this.h); const made = this.walker.draw(plan, style.troupe, t); if (!made) return; const { gl } = this;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.one); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, made); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.useProgram(this.over); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, this.sum); gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade);
+  }
   private theatre: Theatre | null = null;
   /** The same, for a character: the scene is drawn first, then graded like film. */
   private play(plan: Plan, t: number, style: Style) {
@@ -150,7 +161,7 @@ export class Renderer {
       if (list.length || laid || this.exposed) {
         drawn = true;
         const since = t - plan.drop, riding = since >= 0 && end < 0, hit = since >= 0 && plan.drop ? Math.exp(-since * 8) * tune.punch : 0, inBeat = (((since % plan.beat) + plan.beat) % plan.beat), strong = Math.floor(since / plan.beat + .01) % 4 === 0 ? 1 : .45, pulse = riding ? Math.exp(-inBeat * 7) * strong * tune.pulse : 0;
-        if (list.length) this.expose(list); if (list.length || laid) this.exposed = true; const set = (k: string, x: number) => gl.uniform1f(u[k], x), g = [...GRADE[vibe]]; g[4] *= tune.glow; g[5] *= tune.grain;
+        if (list.length) { this.expose(list); if (plan.host && end < 0) this.join(plan, plan.loop ? over : t, style); } if (list.length || laid) this.exposed = true; const set = (k: string, x: number) => gl.uniform1f(u[k], x), g = [...GRADE[vibe]]; g[4] *= tune.glow; g[5] *= tune.grain;
         // The camera leans into the fast parts and rights itself on each scene.
         const lean = riding ? Math.sin(since / plan.beat * Math.PI / 8) * clamp((now.speed - 1) / 5) * .02 * tune.lean : 0;
         set("shape", w / h); set("rot", lean); set("zoom", 1.004 + Math.abs(lean) * 1.8 + hit * .2 + pulse * .012); set("gain", 1 + pulse * .1);
@@ -163,6 +174,8 @@ export class Renderer {
       }
     }
     if (themed) dress(ctx, drawn ? this.glc : null, plan, t);
+    // For the goodbye they stand in front of it all. A theme fills its ending with a card of its own.
+    if (plan.host && end >= 0 && (!themed || !plan.outro) && now && style.troupe) { this.walker ??= new Walker(w, h); const made = this.walker.draw(plan, style.troupe, plan.loop ? over : t); if (made) ctx.drawImage(made, 0, 0); }
   }
 
   /** Each cut's own way in and way out. In between, the site simply fills the frame. */
@@ -228,7 +241,7 @@ export class Renderer {
   /** "part 1 of 3", shown through the opening and for a moment after it. */
   private tag(plan: Plan, t: number) {
     const { ctx, w, h } = this, k = w / 1080, gone = plan.drop + 1.6, said = plan.texts.find((x) => x.role === "first" && /\bpart \d/i.test(x.text)), a = clamp((t - (said ? plan.turn : 0)) / .3) * clamp((gone - t) / .4); if (a <= 0) return;
-    ctx.save(); ctx.globalAlpha = a; ctx.font = LINK.replace("1px", `${36 * k}px`); ctx.textAlign = "center"; ctx.textBaseline = "middle"; const wide = ctx.measureText(plan.tag).width + 48 * k, y = h * .77;
+    ctx.save(); ctx.globalAlpha = a; ctx.font = LINK.replace("1px", `${36 * k}px`); ctx.textAlign = "center"; ctx.textBaseline = "middle"; const wide = ctx.measureText(plan.tag).width + 48 * k, y = h * (plan.host ? .17 : .77);
     ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.roundRect((w - wide) / 2, y - 32 * k, wide, 64 * k, 8 * k); ctx.fill(); ctx.fillStyle = "#111"; ctx.fillText(plan.tag, w / 2, y + 2 * k); ctx.restore();
   }
 
@@ -239,12 +252,12 @@ export class Renderer {
     // A slow drift: one lap takes about 20 seconds, and a short reel gets a smaller lap instead of a faster one.
     // Whole laps, so the name is back where it began when the reel starts again.
     const laps = Math.max(1, Math.round(length / 20)), reach = Math.min(1, length / laps / 20), side = Math.min(w * .28, w * .46 - wide / 2) * reach;
-    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), own = plan.acts ? this.clear(plan, t, still) + (still ? 0 : .012 * Math.sin(a * 3 + 1)) : null, y = own !== null ? h * own : still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
+    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), own = plan.acts || plan.host ? this.clear(plan, t, still) + (still ? 0 : .012 * Math.sin(a * 3 + 1)) : null, y = own !== null ? h * own : still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
     ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.globalAlpha = .3 + .65 * clamp(m.strength); ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = 12 * k; ctx.fillStyle = "#fff"; ctx.fillText(name, x, y); ctx.restore();
   }
 
   /** A height that keeps the page name off a character's face and out of the lyrics. */
-  private clear(plan: Plan, t: number, still: boolean) { const a = plan.acts!.list.findLast((a) => t >= a.start); return !still && a && t >= plan.drop && t < plan.endingAt && a.frame !== "close" && a.frame !== "card" ? .7 : still ? .108 : .118; }
+  private clear(plan: Plan, t: number, still: boolean) { const a = plan.acts?.list.findLast((a) => t >= a.start); return !still && a && t >= plan.drop && t < plan.endingAt && a.frame !== "close" && a.frame !== "card" ? .7 : still ? .108 : .118; }
 
   /** A phone-style scroll bar, so it reads as somebody moving down a page. */
   private scrollBar(plan: Plan, t: number, frame: number) {

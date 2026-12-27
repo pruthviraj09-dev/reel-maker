@@ -4,9 +4,15 @@ import { poseUrl, type Pose } from "./types.ts";
 export type Bit = Box & { img: HTMLCanvasElement };
 export type Wheel = { x: number; y: number; r: number };
 /** One picture, taken apart so it can move. All positions are in its own pixels. */
-export type Actor = { w: number; h: number; img: HTMLCanvasElement; bits: Bit[]; face: Face; wheels: Wheel[]; patch: Box | null; intact?: boolean };
+export type Actor = { w: number; h: number; img: HTMLCanvasElement; bits: Bit[]; face: Face; wheels: Wheel[]; patch: Box | null; intact?: boolean;
+  /** The line between the two legs. */
+  mid: number };
 /** How somebody holds themselves at one moment. Angles are in radians, sizes in pixels of the screen. */
-export type Held = { x: number; y: number; size: number; flip?: boolean; turn?: number; tilt?: number; bob?: number; lean?: number; breath?: number; squash?: number; blink?: number; mouth?: number; tint?: [number, number, number]; rim?: [number, number, number]; side?: number; dark?: number; spin?: number };
+export type Held = { x: number; y: number; size: number; flip?: boolean; turn?: number; tilt?: number; bob?: number; lean?: number; breath?: number; squash?: number; blink?: number; mouth?: number; tint?: [number, number, number]; rim?: [number, number, number]; side?: number; dark?: number; spin?: number;
+  /** Where they are in a step, in radians, and how big a step it is. Only for pictures with legs. */
+  step?: number; stride?: number;
+  /** How much further down a cut-off body carries on, so its lower edge never shows. */
+  below?: number };
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(Math.max(x, a), b);
 const sheet = (w: number, h: number) => { const c = document.createElement("canvas"); c.width = Math.max(Math.round(w), 1); c.height = Math.max(Math.round(h), 1); return c; };
@@ -29,16 +35,22 @@ function wheelsOf(p: Pixels, body: Box): Wheel[] {
   const out: Wheel[] = []; for (const t of tries.sort((a, b) => b.s - a.s)) if (out.length < 2 && out.every((o) => Math.abs(o.x - t.x) > (o.r + t.r) * .8)) out.push({ x: t.x, y: t.y, r: t.r }); return out;
 }
 
+/** Looks for the gap between the feet. Without one, the middle of the feet will do. */
+function legsOf(p: Pixels, b: Box) {
+  const { data: d, w } = p, thick: number[] = []; for (let x = b.x; x < b.x + b.w; x++) { let n = 0; for (let y = Math.round(b.y + b.h * .74); y < b.y + b.h * .97; y++) if (d[(y * w + x) * 4 + 3] > 128) n++; thick.push(n); }
+  const total = thick.reduce((x, y) => x + y, 0) || 1, middle = thick.reduce((x, n, i) => x + n * i, 0) / total; let best = middle, low = Infinity; thick.forEach((n, i) => { const off = Math.abs(i - middle) / b.w; if (off < .16 && n + off * b.h * .3 < low) { low = n + off * b.h * .3; best = i; } }); return b.x + best;
+}
+
 function meet(img: ImageBitmap, frame: Frame, pose: Pose): Actor {
   const w = img.width, h = img.height, c = sheet(w, h), g = c.getContext("2d", { willReadFrequently: true })!; g.drawImage(img, 0, 0); const p = { data: g.getImageData(0, 0, w, h).data, w, h };
-  if (frame === "card") return { w, h, img: c, bits: [], wheels: [], patch: null, face: { body: { x: 0, y: 0, w, h }, skin: "#000", neck: h * .7, head: { x: w / 2, half: w / 2 }, eyes: [], mouth: null, lash: 2 } };
+  if (frame === "card") return { w, h, img: c, bits: [], wheels: [], patch: null, mid: w / 2, face: { body: { x: 0, y: 0, w, h }, skin: "#000", neck: h * .7, head: { x: w / 2, half: w / 2 }, eyes: [], mouth: null, lash: 2 } };
   const intact = /(?:^|[^a-z])(duo|couple|pair|together|group|friends|two)(?:[^a-z]|$)/i.test(pose.name);
   const { body, bits, data } = takeApart(p);
   const q = { data, w, h }, face = faceOf(q, body, frame);
   if (intact) {
     // A single-face rig cannot safely animate two faces in the same illustration.
     return {
-      w, h, img: c, intact: true, bits: [], wheels: [], patch: null,
+      w, h, img: c, intact: true, bits: [], wheels: [], patch: null, mid: w / 2,
       face: { ...face, body: { x: 0, y: 0, w, h }, head: { x: w / 2, half: w / 2 }, eyes: [], mouth: null },
     };
   }
@@ -51,7 +63,7 @@ function meet(img: ImageBitmap, frame: Frame, pose: Pose): Actor {
     patch = { x, y, w: Math.min(Math.ceil(Math.max(...parts.map(b => b.x + b.w)) + m), w) - x,
       h: Math.min(Math.ceil(Math.max(...parts.map(b => b.y + b.h)) + m), h) - y };
   }
-  return { w, h, img: fromPixels(data, w, h), bits: bits.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, img: fromPixels(b.data, b.w, b.h) })), face, wheels: frame === "ride" ? wheelsOf(q, body) : [], patch };
+  return { w, h, img: fromPixels(data, w, h), bits: bits.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, img: fromPixels(b.data, b.w, b.h) })), face, wheels: frame === "ride" ? wheelsOf(q, body) : [], patch, mid: legsOf(q, body) };
 }
 
 /** Draws the face again with its lids part way down and its mouth part way open. */
@@ -78,13 +90,16 @@ function express(a: Actor, into: HTMLCanvasElement, blink: number, mouth: number
 }
 
 const VERT = `#version 300 es
-in vec2 p; out vec2 uv; uniform vec2 size,anchor,place,screen; uniform float scale,flip,turn,tilt,bob,lean,breath,squash,neck,headx,half_; uniform vec2 body;
+in vec2 p; out vec2 uv; uniform vec2 size,anchor,place,screen; uniform float scale,flip,turn,tilt,bob,lean,breath,squash,neck,headx,half_,step_,stride,mid,below; uniform vec2 body;
 mat2 rot(float a){ return mat2(cos(a),sin(a),-sin(a),cos(a)); }
-void main(){ uv=p; vec2 q=p*size;
+void main(){ uv=below>0.?vec2(p.x,min(p.y,1.-3./size.y)):p; vec2 q=p*size;
   // The head moves on the neck. Hands held up beside it stay with the arms.
   float up=(1.-smoothstep(neck-size.y*.05,neck+size.y*.045,q.y))*(1.-smoothstep(half_*1.05,half_*1.7,abs(q.x-headx)));
   vec2 pivot=vec2(headx,neck); q=mix(q,pivot+rot(tilt)*(q-pivot),up); q.y+=bob*up;
   float high=clamp((body.y-q.y)/max(body.y-body.x,1.),0.,1.2); q.y-=breath*high*(1.-up*.35); q.x+=lean*high*high; q.x+=(q.x-headx)*breath*.0016*(1.-up);
+  // Walking: below the hips each half of the picture swings its own way, and the foot coming forward lifts.
+  if(stride>0.){ float tall=body.y-body.x, low=clamp((p.y*size.y-(body.x+tall*.6))/(tall*.4),0.,1.), leg=smoothstep(-tall*.03,tall*.03,p.x*size.x-mid)*2.-1.; q.x+=leg*sin(step_)*stride*tall*.062*low; q.y-=max(leg*cos(step_),0.)*stride*tall*.055*low*low; }
+  if(p.y>.999) q.y+=below;
   q-=anchor; q*=vec2(1.+squash*.6,1.-squash); q.x*=flip; q=rot(turn)*q*scale+place; gl_Position=vec4(q/screen*2.-1.,0,1); gl_Position.y*=-1.; }`;
 const FRAG = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o; uniform sampler2D img,facet; uniform vec4 patch_; uniform vec3 tint,rim; uniform vec2 px; uniform float side,dark,blur;
@@ -134,13 +149,13 @@ export class Puppet {
   dispose() { this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
   /** Draws one picture and returns the canvas it is on. x and y are where its feet, or its lower edge, go; size is how tall it stands. */
   draw(a: Actor, p: Held) {
-    if (a.intact) p = { ...p, tilt: 0, bob: 0, lean: 0, breath: 0, squash: 0, blink: 0, mouth: 0 };
+    if (a.intact) p = { ...p, tilt: 0, bob: 0, lean: 0, breath: 0, squash: 0, blink: 0, mouth: 0, stride: 0 };
     const { gl, u } = this, F = a.face, B = F.body, scale = p.size / B.h, set = (k: string, x: number) => gl.uniform1f(u[k], x); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.activeTexture(gl.TEXTURE0);
     let t = this.skins.get(a); if (!t) { if (this.skins.size > 14) { const [k, old] = this.skins.entries().next().value!; gl.deleteTexture(old); this.skins.delete(k); } t = this.texture(true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, a.img); gl.generateMipmap(gl.TEXTURE_2D); this.skins.set(a, t); } gl.bindTexture(gl.TEXTURE_2D, t);
     const blink = F.eyes.length ? Math.round((p.blink ?? 0) * 2) / 2 : 0, mouth = F.mouth ? Math.round((p.mouth ?? 0) * 5) / 5 : 0, P = a.patch, live = !!P && (blink > 0 || mouth > 0);
     if (live) { const id = `${a.w},${a.h},${P.x},${P.y},${blink},${mouth},${this.skins.size}`; gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.patch); if (id !== this.drawn || a !== this.last) { express(a, this.mask, blink, mouth); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.mask); this.drawn = id; this.last = a; } gl.uniform4f(u.patch_, P.x / a.w, P.y / a.h, P.w / a.w, P.h / a.h); } else gl.uniform4f(u.patch_, 0, 0, 0, 0);
     gl.uniform2f(u.size, a.w, a.h); gl.uniform2f(u.anchor, B.x + B.w / 2, B.y + B.h); gl.uniform2f(u.place, p.x, p.y); gl.uniform2f(u.screen, this.w, this.h); gl.uniform2f(u.body, B.y, B.y + B.h); gl.uniform2f(u.px, 1 / a.w / Math.max(scale, .2) * this.w / 1080, 1 / a.h / Math.max(scale, .2) * this.w / 1080);
-    set("scale", scale); set("flip", p.flip ? -1 : 1); set("turn", p.turn ?? 0); set("tilt", p.tilt ?? 0); set("bob", (p.bob ?? 0) / scale); set("lean", (p.lean ?? 0) / scale); set("breath", (p.breath ?? 0) / scale); set("squash", p.squash ?? 0); set("neck", F.neck); set("headx", F.head.x); set("half_", F.head.half); set("side", (p.side ?? 1) * (p.flip ? -1 : 1)); set("dark", p.dark ?? 0); set("blur", scale < .6 ? -.5 : 0);
+    set("scale", scale); set("flip", p.flip ? -1 : 1); set("turn", p.turn ?? 0); set("tilt", p.tilt ?? 0); set("bob", (p.bob ?? 0) / scale); set("lean", (p.lean ?? 0) / scale); set("breath", (p.breath ?? 0) / scale); set("squash", p.squash ?? 0); set("neck", F.neck); set("headx", F.head.x); set("half_", F.head.half); set("side", (p.side ?? 1) * (p.flip ? -1 : 1)); set("dark", p.dark ?? 0); set("step_", p.step ?? 0); set("stride", p.stride ?? 0); set("mid", a.mid); set("below", (p.below ?? 0) / scale); set("blur", scale < .6 ? -.5 : 0);
     gl.uniform3f(u.tint, ...(p.tint ?? [1, 1, 1])); gl.uniform3f(u.rim, ...(p.rim ?? [1, 1, 1])); gl.drawArrays(gl.TRIANGLES, 0, this.count); return this.canvas;
   }
   /** Where a point of the picture ends up on screen, leaving out the small movements. */

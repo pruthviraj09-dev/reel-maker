@@ -21,13 +21,15 @@ import { PiecePanel, Timeline } from "./Timeline";
 import { TextStyle } from "./TextStyle";
 import { Tray } from "./Tray";
 import { CastPanel } from "./Cast";
-import { AS_CAST, castWords, directCast, frameIn, LINE, OPENS, sungFrom, type CastEdit } from "@/lib/cast";
+import { AS_CAST, castWords, directCast, frameIn, LINE, OPENS, SCENE_CHANGES, sungFrom, type CastEdit } from "@/lib/cast";
 import { PLACE_NAMES } from "@/lib/feeling";
 import { keepSong, keptSong } from "@/lib/keep";
 import { Troupe } from "@/lib/puppet";
+import { HostPanel, HostPicks } from "./Host";
+import { AS_HOST, directHost, posesOf, sense, senseAt, type HostEdit, type Sense } from "@/lib/host";
 import { GENTLE, LIGHT, MOTION, NO_MARK, type PageMark, type Slider, type Tune } from "@/lib/tune";
 import { builtIn, ENERGY_RATE, paced, readSong, type Song } from "@/lib/song";
-import { CAST_LENGTHS, frameUrl, poseThumb, smallUrl, thumbUrl, SITE_TYPES, type Film, type PhotoType, type SiteType } from "@/lib/types";
+import { CAST_LENGTHS, frameUrl, poseThumb, smallUrl, thumbUrl, SITE_TYPES, type Film, type PhotoType, type SiteType, SAMPLE, type FilmSummary } from "@/lib/types";
 
 // The output clock follows the samples reaching the speakers, including device latency.
 function audibleTime(ctx: AudioContext) {
@@ -39,7 +41,7 @@ function audibleTime(ctx: AudioContext) {
   return Math.max(0, ctx.currentTime - (ctx.outputLatency || 0));
 }
 
-type Edits = { theme: ThemeId; loop: boolean; lyrics: Lyrics; about: PhotoType; photo: PhotoEdit; cast: CastEdit; cut: CutId; type: SiteType; vibe: VibeId; effects: boolean; starts: boolean; ends: boolean; text: Letterings; tune: Tune; parts: number; words: Record<string, Partial<Words>>; moved: Record<string, Record<number, number>> };
+type Edits = { theme: ThemeId; loop: boolean; lyrics: Lyrics; about: PhotoType; photo: PhotoEdit; cast: CastEdit; host: HostEdit; cut: CutId; type: SiteType; vibe: VibeId; effects: boolean; starts: boolean; ends: boolean; text: Letterings; tune: Tune; parts: number; words: Record<string, Partial<Words>>; moved: Record<string, Record<number, number>> };
 const holds = (s: Slide, place: number | null) => place !== null && (s.place === place || !!s.group?.places.includes(place));
 const clock = (s: number) => `${Math.floor(Math.max(s, 0) / 60)}:${(Math.max(s, 0) % 60).toFixed(1).padStart(4, "0")}`;
 const FRESH: Letterings = { opening: PLAIN, ending: PLAIN, lyrics: PLAIN, captions: PLAIN };
@@ -52,7 +54,7 @@ Tiles.displayName = "Tiles";
 export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }) {
   const shots = film.photos, cast = film.cast;
   const key = `dropcut3:${film.id}`;
-  const [ed, setEd] = useState<Edits>(() => { const base: Edits = { theme: "plain", loop: false, lyrics: NO_LYRICS, about: film.about ?? "moments", photo: AS_SHOT, cast: { ...AS_CAST, seconds: film.cast && film.seconds > 0 ? film.seconds : AS_CAST.seconds }, cut: cast || (shots?.length ?? 0) >= MANY ? "wall" : "place", type: film.type, vibe: "cinema", effects: true, starts: true, ends: true, text: FRESH, tune: GENTLE, parts: 0, words: {}, moved: {} }; if (cast) try { const text = localStorage.getItem(`dropcut:lines:${film.id}`); if (text) base.lyrics = { ...base.lyrics, ...(timed(text) ?? { text }) }; } catch { /* storage is off */ } try { const kept = JSON.parse(localStorage.getItem(key) ?? "{}"); return { ...base, ...kept, photo: { ...AS_SHOT, ...kept.photo }, cast: { ...base.cast, ...kept.cast }, tune: { ...GENTLE, ...kept.tune }, text: { opening: { ...PLAIN, ...kept.text?.opening }, ending: { ...PLAIN, ...kept.text?.ending }, lyrics: { ...PLAIN, ...kept.text?.lyrics }, captions: { ...PLAIN, ...kept.text?.captions } } }; } catch { return base; } });
+  const [ed, setEd] = useState<Edits>(() => { const base: Edits = { theme: "plain", loop: false, lyrics: NO_LYRICS, about: film.about ?? "moments", photo: AS_SHOT, cast: { ...AS_CAST, seconds: film.cast && film.seconds > 0 ? film.seconds : AS_CAST.seconds }, host: AS_HOST, cut: cast || (shots?.length ?? 0) >= MANY ? "wall" : "place", type: film.type, vibe: "cinema", effects: true, starts: true, ends: true, text: FRESH, tune: GENTLE, parts: 0, words: {}, moved: {} }; if (cast) try { const text = localStorage.getItem(`dropcut:lines:${film.id}`); if (text) base.lyrics = { ...base.lyrics, ...(timed(text) ?? { text }) }; } catch { /* storage is off */ } try { const kept = JSON.parse(localStorage.getItem(key) ?? "{}"); return { ...base, ...kept, photo: { ...AS_SHOT, ...kept.photo }, cast: { ...base.cast, ...kept.cast }, host: { ...AS_HOST, ...kept.host }, tune: { ...GENTLE, ...kept.tune }, text: { opening: { ...PLAIN, ...kept.text?.opening }, ending: { ...PLAIN, ...kept.text?.ending }, lyrics: { ...PLAIN, ...kept.text?.lyrics }, captions: { ...PLAIN, ...kept.text?.captions } } }; } catch { return base; } });
   const change = (x: Partial<Edits>) => setEd((e) => ({ ...e, ...x }));
   useEffect(() => { try { localStorage.setItem(key, JSON.stringify(ed)); } catch { /* storage is full or off */ } }, [ed, key]);
 
@@ -110,6 +112,12 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
     void (async () => { const all: Shape[] = []; for (let n = 0; n < shots.length; n++) { const img = await createImageBitmap(await (await fetch(smallUrl(film.id, n))).blob()); all.push(shapeOf(img)); img.close(); if (gone) return; } setShapes(all); })().catch(() => { /* without shapes there are simply no automatic match cuts */ });
     return () => { gone = true; };
   }, [film.id, shots]);
+  // ---------- a character walking through the site, if they are asked for ----------
+  const hosted = !cast && !shots && ed.host.on, [folk, setFolk] = useState<FilmSummary[] | null>(null), [senses, setSenses] = useState<Record<number, Sense>>({});
+  useEffect(() => { if (!hosted || folk) return; let gone = false; fetch("/api/films").then((r) => r.json()).then((l: FilmSummary[]) => { if (!gone) setFolk(l.filter((f) => f.cast?.length)); }, () => { if (!gone) { setFolk([]); setError("Your characters couldn't be loaded. Reload the page to try again."); } }); return () => { gone = true; }; }, [hosted, folk]);
+  const who = hosted ? folk?.find((f) => f.id === ed.host.who) ?? folk?.[0] : undefined;
+  // What each picture shows is decided where the character was made.
+  const labels: CastEdit = useMemo(() => { if (!who) return AS_CAST; try { return { ...AS_CAST, ...JSON.parse(localStorage.getItem(`dropcut3:${who.id}`) ?? "{}").cast }; } catch { return AS_CAST; } }, [who]);
   const drafts: Plan[] = useMemo(() => {
     if (!song || (shots && !shots.length) || (cast && !cast.length)) return []; const extra = { theme: ed.theme, loop: ed.loop };
     if (cast) return [directCast(film, song, spoken(0), ed.cast, sungFrom(ed.lyrics, ed.cast), tune.hand, { loop: ed.loop })];
@@ -128,9 +136,17 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
     ed.lyrics.text);
   const synced = useMemo(() => vocals.match ? { ...ed.lyrics, times: vocals.match.times, wordTimes: vocals.match.words, lineEnds: vocals.match.ends } : ed.lyrics, [vocals.match, ed.lyrics]);
   const plans = useMemo(() => {
+    if (who?.cast) return drafts.map((p, i) => directHost(p, ed.type, { film: { id: who.id, cast: who.cast! }, edit: labels }, ed.host, slotOf(i), senses, i, film.frames));
     if (!cast || !song || !vocals.match) return drafts;
     return [directCast(film, song, spoken(0), ed.cast, synced, tune.hand, { loop: ed.loop })];
-  }, [drafts, synced, vocals.match]);
+  }, [drafts, synced, vocals.match, who, labels, ed.host, senses, film.frames]);
+  // A small look at the site wherever they stop, so they can react to it.
+  const sights = hosted ? [...new Set([...drafts.slice(part, part + 1), ...drafts].flatMap((p) => p.stops.map((s) => senseAt((s.from + s.to) / 2, film.frames))))].filter((n) => !senses[n]).join() : "";
+  useEffect(() => {
+    if (!sights) return; let gone = false; const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true })!; c.width = 36; c.height = 64;
+    const t = setTimeout(() => void (async () => { const got: Record<number, Sense> = {}, queue = sights.split(",").map(Number); await Promise.all(Array.from({ length: 5 }, async () => { for (let n = queue.shift(); n !== undefined; n = queue.shift()) { const img = await createImageBitmap(await (await fetch(thumbUrl(film.id, n))).blob()); if (gone) return; g.drawImage(img, 0, 0, 36, 64); img.close(); const k = Math.round(n / SAMPLE); got[n] = sense(g.getImageData(0, 0, 36, 64).data, 36, 64, Math.max(0, ...film.looks.slice(Math.max(k - 6, 0), k + 7).map((l) => l.change))); } })); if (!gone) setSenses((s) => ({ ...s, ...got })); })().catch(() => { /* they still react, only without seeing the colours */ }), 250);
+    return () => { gone = true; clearTimeout(t); };
+  }, [sights, film]);
   const plan: Plan | null = plans[part] ?? null;
   // Before the first cut there is one piece, running from where the first reel begins to the end of the song.
   const lead = plans[0]?.songStart ?? 0, early = Math.min(lead, 0), pieces: Piece[] = useMemo(() => cutting?.pieces ?? (base ? [{ ...whole(base)[0], from: Math.max(lead, 0) }] : []), [cutting, base, lead]), origin = plan ? plan.songStart - (cutting ? 0 : Math.max(lead, 0)) : 0;
@@ -138,11 +154,11 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   const open = (i: number) => { setPart(i); setPick(null); pause(); touched.current = false; };
 
   // The pictures, taken apart so they can move. Only the ones on screen are loaded.
-  const troupe = useMemo(() => (cast ? new Troupe(film.id, cast, cast.map((_, n) => frameIn(cast, ed.cast, n))) : undefined), [film.id, cast, JSON.stringify(ed.cast.does)]);
-  const acts = plan?.acts; useEffect(() => { if (!troupe || !acts) return; void (async () => { for (const n of new Set([acts.face, ...acts.list.flatMap((a) => [a.pose, ...(a.calm !== undefined ? [a.calm] : [])])])) await troupe.want(n); })().catch((e) => setError((e as Error).message)); }, [troupe, acts]);
+  const people = cast ?? who?.cast, house = cast ? film.id : who?.id ?? "", roles = cast ? ed.cast : labels, troupe = useMemo(() => (people ? new Troupe(house, people, people.map((_, n) => frameIn(people, roles, n))) : undefined), [house, people, JSON.stringify(roles.does)]);
+  const acts = plan?.acts, needs = posesOf(plan).join(); useEffect(() => { if (!troupe || !needs) return; void (async () => { for (const n of needs.split(",")) await troupe.want(+n); })().catch((e) => setError((e as Error).message)); }, [troupe, needs]);
 
   // ---------- playing ----------
-  const canvas = useRef<HTMLCanvasElement>(null), at = useRef(0), touched = useRef(false), live = useRef({ plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast, troupe } }); live.current = { plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast, troupe } };
+  const canvas = useRef<HTMLCanvasElement>(null), at = useRef(0), touched = useRef(false), live = useRef({ plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast: people, troupe } }); live.current = { plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast: people, troupe } };
   const audio = useRef<{ ctx: AudioContext; node: AudioBufferSourceNode | null; from: number; start: number; buffer: AudioBuffer | null } | null>(null);
   const [playing, setPlaying] = useState(false), playingRef = useRef(false), [shown, setShown] = useState(0);
   const quiet = () => { const a = audio.current; if (a?.node) { a.node.onended = null; try { a.node.stop(); } catch { /* already ended */ } a.node = null; } };
@@ -241,7 +257,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
     try {
       for (const [done, i] of which.entries()) {
         const plan = plans[i], sound = withSong || ed.effects ? await mix(plan, withSong ? song : null, ed.effects) : null;
-        const blob = await makeVideo({ film, plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast, troupe }, audio: sound, progress: (x) => setSaving((done + x) / which.length), stopped: () => cancel.current }); if (!blob) break;
+        const blob = await makeVideo({ film, plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast: people, troupe }, audio: sound, progress: (x) => setSaving((done + x) / which.length), stopped: () => cancel.current }); if (!blob) break;
         const url = `/api/films/${film.id}/reels/${cast ? ed.cast.open : ed.theme === "plain" ? ed.cut : ed.theme}-${ed.vibe}${ed.loop ? "-loop" : ""}${shots || cast ? `-${Math.round(plan.duration)}s` : ""}${of > 1 ? `-part${i + 1}of${of}` : ""}${withSong ? "" : "-no-song"}.mp4`, r = await fetch(url, { method: "PUT", body: blob }), d = await r.json(); if (!r.ok) throw new Error(d.error);
         setSaved((s) => [...s, { url, path: d.path, name: of > 1 ? `Part ${i + 1}` : "the reel", start: withSong || cutting ? null : plan.songStart }]);
       }
@@ -261,7 +277,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   const sliders = (list: Slider[]) => list.map((s) => <label key={s[0]} className="slide"><span>{s[1]}<b>{readout(s, tune[s[0]])}</b></span><input type="range" min={s[2]} max={s[3]} step={.01} value={tune[s[0]]} onDoubleClick={() => set({ [s[0]]: GENTLE[s[0]] })} onChange={(e) => set({ [s[0]]: +e.target.value })} /></label>);
 
   // On a phone the preview stays put and these switch what is under it. Wider screens show everything at once.
-  const goTo = (i: number | null) => { setHeld(null); setPick(i); const s = plan?.stops[i ?? pick ?? 0]; if (s) { if (playing) pause(); seek((s.start + s.end) / 2); } }, scenes = plan?.stops.length ?? 0;
+  const goTo = (i: number | null) => { setHeld(null); setPick(i); const s = plan?.stops[i ?? pick ?? 0]; if (s) { if (playing) pause(); const b = plan?.host?.list.find((b) => b.stop === (i ?? pick ?? 0)); seek(b ? Math.min(b.turn + .5, b.end - .1) : (s.start + s.end) / 2); } }, scenes = plan?.stops.length ?? 0;
   const goAct = (i: number | null) => { setHeld(null); setPick(i); const a = i !== null ? acts?.list[i] : null; if (a) { if (playing) pause(); seek(Math.min(Math.max(a.turn + .5, (a.start + a.end) / 2), a.end - .1)); } };
   // Tapping words on the timeline goes to where they are edited.
   const onText = useRef((_: Text) => {}), pickText = useCallback((x: Text) => onText.current(x), []);
@@ -277,6 +293,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
 
       <section className="side" aria-label="Cut and words">
         {cast ? <fieldset className="cuts"><legend>Opening style</legend>{OPENS.map((c) => <label key={c.id}><input type="radio" name="cut" checked={ed.cast.open === c.id} onChange={() => { act({ open: c.id }); open(0); at.current = 0; }} /><span><b>{c.name}</b>{c.about}</span></label>)}</fieldset> : <fieldset className="cuts"><legend>{shots ? "Opening style" : "Cut"}</legend>{ed.theme !== "plain" && <p className="hint">Your theme has its own opening and ending. {shots ? "This only picks the suggested words." : "This sets the pace and the suggested words."}</p>}{(shots ? PHOTO_CUTS : CUTS).map((c) => <label key={c.id}><input type="radio" name="cut" checked={ed.cut === c.id} onChange={() => { change({ cut: c.id }); open(0); at.current = 0; }} /><span><b>{c.name}</b>{c.about}</span></label>)}</fieldset>}
+        {cast && <fieldset className="vibes"><legend>Transition</legend>{([["auto", "Mixed for you"], ...SCENE_CHANGES] as [CastEdit["change"], string][]).map(([id, name]) => <label key={id}><input type="radio" name="change" checked={ed.cast.change === id} onChange={() => { act({ change: id }); const a = acts?.list[1]; if (a && !playing) { seek(Math.max(a.start - .8, 0)); void play(); } }} /><span>{name}</span></label>)}</fieldset>}
         {shots && <fieldset className="vibes"><legend>Transition</legend>{([["auto", "Mixed for you"], ...CHANGES] as [PhotoEdit["change"], string][]).map(([id, name]) => <label key={id}><input type="radio" name="change" checked={ed.photo.change === id} onChange={() => { adjust({ change: id }); const s = plan?.slides?.filter((x) => x.place >= 0)[1]; if (s && id !== "auto" && !playing) seek(s.start); }} /><span>{name}</span></label>)}</fieldset>}
         <div className="words">
           {cast ? <><label>Reel length<select value={ed.cast.seconds} onChange={(e) => act({ seconds: Number(e.target.value) })}>{[...new Set<number>([...CAST_LENGTHS, ed.cast.seconds])].sort((a, b) => a - b).map((length) => <option key={length} value={length}>{length === 60 ? "1 minute" : `${length} seconds`}</option>)}</select></label>
@@ -286,6 +303,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
             <label>Photos of<select value={ed.about} onChange={(e) => { change({ about: e.target.value as PhotoType }); open(0); }}>{PHOTO_TYPES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></>
           : <label>Site is about<select value={ed.type} onChange={(e) => { change({ type: e.target.value as SiteType }); open(0); }}>{SITE_TYPES.map((t) => <option key={t} value={t}>{SITE_NAMES[t]}</option>)}</select></label>}
           {!cast && mostParts(film.frames) > 1 && <label>Number of reels<select value={ed.parts} onChange={(e) => { change({ parts: +e.target.value }); open(0); }}><option value={0}>Automatic ({wanted})</option>{Array.from({ length: mostParts(film.frames) }, (_, i) => <option key={i} value={i + 1}>{i ? `${i + 1} parts` : "1 reel"}{i + 1 < wanted ? ", faster" : ""}</option>)}</select></label>}
+          {!cast && !shots && <HostPanel edit={ed.host} change={(x) => change({ host: { ...ed.host, ...x } })} folk={folk} who={who} labels={labels} />}
           <label className="check switch"><input type="checkbox" checked={ed.starts} onChange={(e) => { change({ starts: e.target.checked }); touched.current = false; }} />Opening</label>
           {ed.starts ? <>{fields(0, 2)}<IdeaList name="Ideas for the opening" lines={ideas.openings} chosen={`${words.first}|${words.second}`} pick={([first, second]) => { say({ first, second }); if (playing) pause(); if (plan && plan.drop > .3) seek(plan.drop * .42); }} /><details><summary>Style the opening</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.opening} change={(x) => change({ text: { ...ed.text, opening: { ...ed.text.opening, ...x } } })} /></details></> : <p className="hint">No opening. The reel starts straight on {cast ? "the first line" : shots ? "the first photo" : "the site"}.</p>}
           {shots && Object.values(ed.photo.each).some((o) => o.say) && <details id="photo-words"><summary>Style the words on photos</summary>
@@ -330,7 +348,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
         </div></details>
         <details><summary>{cast ? "Acting" : shots ? "Movement" : "Scroll and camera"}</summary><div className="group">{cast ? <><label className="slide"><span>How much they move<b>{Math.round(ed.cast.energy * 100)}</b></span><input type="range" min={0} max={1.4} step={.01} value={ed.cast.energy} onDoubleClick={() => act({ energy: AS_CAST.energy })} onChange={(e) => act({ energy: +e.target.value })} /></label><label className="check"><input type="checkbox" checked={ed.cast.lips} onChange={(e) => act({ lips: e.target.checked })} />Mouth moves with the words</label>{sliders(MOTION.filter(([k]) => k === "hand"))}</> : shots ? <>{knob("drift", "Drift across photos")}{knob("length", "Transition length")}{sliders(MOTION.filter(([k]) => k === "hand" || k === "blur"))}</> : <>{sliders(MOTION)}<label className="check"><input type="checkbox" checked={tune.bar} onChange={(e) => set({ bar: e.target.checked })} />Show a scroll bar</label></>}</div></details>
         <details><summary>Light and beat</summary><div className="group">{sliders(LIGHT)}</div></details>
-        <button className="reset" onClick={() => { change({ cast: { ...AS_CAST, open: ed.cast.open, seconds: ed.cast.seconds, does: ed.cast.does, face: ed.cast.face }, photo: { ...AS_SHOT, seconds: ed.photo.seconds, each: Object.fromEntries(Object.entries(ed.photo.each).flatMap(([n, o]) => (o.say ? [[n, { say: o.say }]] : []))) }, tune: GENTLE, text: FRESH, theme: "plain", loop: false, starts: true, ends: true, parts: 0, words: { ...ed.words, [slot]: {} }, moved: { ...ed.moved, [slot]: {} } }); setDrops({}); open(0); }}>Go back to the automatic edit</button>
+        <button className="reset" onClick={() => { change({ cast: { ...AS_CAST, open: ed.cast.open, seconds: ed.cast.seconds, does: ed.cast.does, face: ed.cast.face }, host: { ...AS_HOST, on: ed.host.on, who: ed.host.who }, photo: { ...AS_SHOT, seconds: ed.photo.seconds, each: Object.fromEntries(Object.entries(ed.photo.each).flatMap(([n, o]) => (o.say ? [[n, { say: o.say }]] : []))) }, tune: GENTLE, text: FRESH, theme: "plain", loop: false, starts: true, ends: true, parts: 0, words: { ...ed.words, [slot]: {} }, moved: { ...ed.moved, [slot]: {} } }); setDrops({}); open(0); }}>Go back to the automatic edit</button>
         </div>
         <div className="save">
           {vocals.pending && <p className="hint" role="status">Syncing lyrics before export…</p>}
@@ -350,7 +368,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
             : cells ? cells.map((s, i) => <button key={i} className={`cell${holds(s, pick) ? " picked" : ""}${i && s.change !== "cut" ? " via" : ""}`} style={{ flexGrow: Math.min(s.end, plan.endingAt) - Math.max(s.start, plan.drop), backgroundImage: `url("${thumbUrl(film.id, s.group ? s.group.photos[0] : s.photo)}")` }} aria-label={s.group ? `${s.group.photos.length} photos together, ${clock(s.start)}` : `Photo ${s.place + 1}, ${clock(s.start)}`} aria-pressed={holds(s, pick)} onClick={() => { setHeld(null); setPick(s.place); if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); }}>{s.group && <span>{s.group.photos.length} photos</span>}</button>)
             : (plan.stops.length ? plan.stops : Array.from({ length: 10 }, (_, i) => { const n = (plan.endingAt - plan.drop) / 10, start = plan.drop + i * n; return { start, end: start + n }; })).map((s, i, all) => {
               const until = all[i + 1]?.start ?? plan.endingAt, many = Math.max(1, Math.round((until - s.start) / 1.1)), strip = <Tiles id={film.id} at={Array.from({ length: many }, (_, k) => Math.round(frameAt(plan, s.start + (until - s.start) * (k + .5) / many)?.frame ?? 0)).join(",")} />, style = { flexGrow: until - s.start };
-              return plan.stops.length ? <button key={i} className={pick === i ? "cell picked" : "cell"} style={style} aria-label={`Scene ${i + 1}`} aria-pressed={pick === i} onClick={() => goTo(pick === i ? null : i)}>{strip}</button> : <div key={i} className="cell" style={style}>{strip}</div>;
+              return plan.stops.length ? <button key={i} className={pick === i ? "cell picked" : "cell"} style={style} aria-label={`Scene ${i + 1}`} aria-pressed={pick === i} onClick={() => goTo(pick === i ? null : i)}>{strip}{who && plan.host && ((b) => b && b.pose >= 0 && <img className="visitor" src={poseThumb(who.id, b.pose)} alt="" draggable={false} />)(plan.host.list.find((b) => b.stop === i))}</button> : <div key={i} className="cell" style={style}>{strip}</div>;
             })}
             <div className="black" style={{ flexGrow: plan.duration - plan.endingAt }}><span>{ed.ends && words.ending}</span></div>
           </>} />}
@@ -363,8 +381,9 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
           {now && !stop && <i className="here" style={{ left: `${now.frame / film.frames * 100}%` }} />}
           {stop && <input type="range" min={0} max={film.frames - 1} step={3} value={(stop.from + stop.to) / 2} onChange={(e) => move(+e.target.value - (stop.to - stop.from) / 2)} aria-label={`Where scene ${pick! + 1} slows down`} />}
         </div>
+        {who && plan.host && pick !== null && stop && <HostPicks who={who} labels={labels} beat={plan.host.list.find((b) => b.stop === pick)} own={ed.host.each[slot]?.[pick]} set={(n) => { const here = { ...ed.host.each[slot] }; if (n === undefined) delete here[pick]; else here[pick] = n; change({ host: { ...ed.host, each: { ...ed.host.each, [slot]: here } } }); }} />}
         {scenes > 1 && <div className="step"><button className="plain" disabled={pick === 0} onClick={() => goTo(pick === null ? 0 : pick - 1)}>Previous scene</button><button className="plain" disabled={pick === scenes - 1} onClick={() => goTo(pick === null ? 0 : pick + 1)}>Next scene</button></div>}
-        <p className="hint">{stop ? "Drag along the film to slow down somewhere else." : plan.stops.length ? "The scroll never cuts. Pick a scene to change where it slows down." : "This cut scrolls at an even pace."}</p></>}</>}
+        <p className="hint">{stop ? "Drag along the film to slow down somewhere else." : plan.stops.length ? "The scroll never cuts. Pick a scene to change where it slows down" + (who ? " and what your character does." : ".") : "This cut scrolls at an even pace."}</p></>}</>}
       </section>}
     </main>
   );

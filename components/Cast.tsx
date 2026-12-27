@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { doingIn, faceIn, sungFrom, type Act, type CastEdit, type Cue } from "@/lib/cast";
+import { doingIn, faceIn, SCENE_CHANGES, sungFrom, type Act, type CastEdit, type Cue, type Into } from "@/lib/cast";
 import { DOING_NAMES, DOINGS, PLACE_NAMES, PLACES, WEATHER_NAMES, WEATHERS, type Doing, type PlaceId, type Weather } from "@/lib/feeling";
 import { firstSung, linesOf, type Lyrics } from "@/lib/lyrics";
 import { pictures, sendCast, unreadable } from "@/lib/recruit";
@@ -23,6 +23,7 @@ export function CastPanel({ film, edit, change, acts, lyrics, pick, setPick, gro
         <div className="fix">
           <label>Place<select value={cue.place ?? ""} onChange={(e) => set({ place: (e.target.value || undefined) as PlaceId | undefined })}><option value="">Auto ({PLACE_NAMES[a.place]})</option>{PLACES.map((x) => <option key={x} value={x}>{PLACE_NAMES[x]}</option>)}</select></label>
           <label>In the air<select value={cue.weather ?? ""} onChange={(e) => set({ weather: (e.target.value || undefined) as Weather | undefined })}><option value="">Auto ({WEATHER_NAMES[a.weather].toLowerCase()})</option>{WEATHERS.map((x) => <option key={x} value={x}>{WEATHER_NAMES[x]}</option>)}</select></label>
+          {acts[0] !== a && <label>Comes in with<select value={cue.into ?? ""} onChange={(e) => set({ into: (e.target.value || undefined) as Into | undefined })}><option value="">Auto ({(SCENE_CHANGES.find(([x]) => x === a.into)?.[1] ?? "Straight cut").toLowerCase()})</option>{SCENE_CHANGES.map(([x, name]) => <option key={x} value={x}>{name}</option>)}</select></label>}
           <label>This picture shows<select value={doingIn(cast, edit, a.pose)} onChange={(e) => change({ does: { ...edit.does, [a.pose]: e.target.value as Doing } })}>{DOINGS.map((x) => <option key={x} value={x}>{DOING_NAMES[x]}</option>)}</select></label>
           {a.frame !== "ride" && a.frame !== "card" && <label className="check"><input type="checkbox" checked={a.near} onChange={(e) => set({ near: e.target.checked })} />Close up</label>}
           <button className="plain" disabled={face === a.pose} onClick={() => change({ face: a.pose })}>{face === a.pose ? "This is the profile picture" : "Use as the profile picture"}</button>

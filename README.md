@@ -17,6 +17,8 @@ Photo reels are 15 seconds unless you choose otherwise. Photos change on the bea
 
 Character reels take pictures of one character (one is enough, up to 40), a song and its lyrics. The background is cut away in the browser, and each line picks a picture, a place and the weather from what it says, in English, Hindi or Hinglish. The character blinks, breathes, moves on the beat and mouths the words. Any scene can be changed by hand. Lyrics with times in them (LRC) are used as they are; otherwise lines are spread over the beat and can be tapped in. The song stays in your browser.
 
+Website reels can have a character in them too. Turn on "My character walks through it" and pick one: they walk or ride from scene to scene, stop, look, and react to the colours of the site and any lyrics. It is off unless you turn it on, and each scene can be changed or left without them.
+
 Photo and character reels can be any length from 15 seconds to 1 minute, and use the same length of the song.
 
 Both kinds of reel can use:
@@ -46,6 +48,7 @@ The editor fits phone screens, but `npm run dev` only answers this computer.
 | `lib/cast.ts` | Character reels: which picture, place and weather each line gets, and when |
 | `lib/feeling.ts` | What the words of a line mean, in English and Hindi |
 | `lib/cutout.ts`, `lib/puppet.ts` | Cutting a character out, finding the face, and making it move |
+| `lib/host.ts`, `lib/walker.ts` | A character walking through a website: where they stop, how they react, how they are lit |
 | `lib/places.ts`, `lib/theatre.ts` | The fourteen places and weather, and the camera, words, opening and ending |
 | `lib/lyrics.ts` | Where lyric lines go and how long they stay |
 | `lib/clip.ts` | How video clips are read, and their longest length |

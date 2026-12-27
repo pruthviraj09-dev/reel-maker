@@ -2,6 +2,7 @@ import { shortName, type CutId, type Words } from "./hooks.ts";
 import type { Lettering } from "./lettering.ts";
 import type { Singing } from "./lyrics.ts";
 import type { Acts } from "./cast.ts";
+import type { Host } from "./host.ts";
 import type { Slide } from "./photos.ts";
 import { THEME, type ThemeId } from "./themes.ts";
 import type { Song } from "./song.ts";
@@ -37,6 +38,8 @@ export type Plan = {
   slides?: Slide[]; from?: number;
   /** For character reels: who does what, where. */
   acts?: Acts;
+  /** For website reels with a character walking through them. */
+  host?: Host;
   /** A theme brings its own opening and ending. `heading` and `tint` are for its cover and captions. */
   theme?: ThemeId; heading?: string; tint?: number;
   /** The last scene carries on underneath the start, so the reel has no visible seam. */
