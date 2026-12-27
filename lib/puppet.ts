@@ -4,7 +4,7 @@ import { poseUrl, type Pose } from "./types.ts";
 export type Bit = Box & { img: HTMLCanvasElement };
 export type Wheel = { x: number; y: number; r: number };
 /** One picture, taken apart so it can move. All positions are in its own pixels. */
-export type Actor = { w: number; h: number; img: HTMLCanvasElement; bits: Bit[]; face: Face; wheels: Wheel[]; patch: Box | null };
+export type Actor = { w: number; h: number; img: HTMLCanvasElement; bits: Bit[]; face: Face; wheels: Wheel[]; patch: Box | null; intact?: boolean };
 /** How somebody holds themselves at one moment. Angles are in radians, sizes in pixels of the screen. */
 export type Held = { x: number; y: number; size: number; flip?: boolean; turn?: number; tilt?: number; bob?: number; lean?: number; breath?: number; squash?: number; blink?: number; mouth?: number; tint?: [number, number, number]; rim?: [number, number, number]; side?: number; dark?: number; spin?: number };
 
@@ -29,12 +29,29 @@ function wheelsOf(p: Pixels, body: Box): Wheel[] {
   const out: Wheel[] = []; for (const t of tries.sort((a, b) => b.s - a.s)) if (out.length < 2 && out.every((o) => Math.abs(o.x - t.x) > (o.r + t.r) * .8)) out.push({ x: t.x, y: t.y, r: t.r }); return out;
 }
 
-function meet(img: ImageBitmap, frame: Frame): Actor {
+function meet(img: ImageBitmap, frame: Frame, pose: Pose): Actor {
   const w = img.width, h = img.height, c = sheet(w, h), g = c.getContext("2d", { willReadFrequently: true })!; g.drawImage(img, 0, 0); const p = { data: g.getImageData(0, 0, w, h).data, w, h };
   if (frame === "card") return { w, h, img: c, bits: [], wheels: [], patch: null, face: { body: { x: 0, y: 0, w, h }, skin: "#000", neck: h * .7, head: { x: w / 2, half: w / 2 }, eyes: [], mouth: null, lash: 2 } };
-  const { body, bits, data } = takeApart(p), q = { data, w, h }, face = faceOf(q, body, frame), parts: Box[] = [...face.eyes, ...(face.mouth ? [face.mouth] : [])];
-  let patch: Box | null = null; if (parts.length) { const m = body.w * .06, x = Math.max(Math.floor(Math.min(...parts.map((b) => b.x)) - m), 0), y = Math.max(Math.floor(Math.min(...parts.map((b) => b.y)) - m), 0); patch = { x, y, w: Math.min(Math.ceil(Math.max(...parts.map((b) => b.x + b.w)) + m), w) - x, h: Math.min(Math.ceil(Math.max(...parts.map((b) => b.y + b.h)) + m), h) - y }; }
-  return { w, h, img: fromPixels(data, w, h), bits: bits.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, img: fromPixels(b.data, b.w, b.h) })), face, wheels: frame === "ride" ? wheelsOf(q, body) : [], patch };
+  const intact = /(?:^|[^a-z])(duo|couple|pair|together|group|friends|two)(?:[^a-z]|$)/i.test(pose.name);
+  const { body, bits, data } = takeApart(p);
+  const q = { data, w, h }, face = faceOf(q, body, frame);
+  if (intact) {
+    // A single-face rig cannot safely animate two faces in the same illustration.
+    return {
+      w, h, img: c, intact: true, bits: [], wheels: [], patch: null,
+      face: { ...face, body: { x: 0, y: 0, w, h }, head: { x: w / 2, half: w / 2 }, eyes: [], mouth: null },
+    };
+  }
+  const parts: Box[] = [...face.eyes, ...(face.mouth ? [face.mouth] : [])];
+  let patch: Box | null = null;
+  if (parts.length) {
+    const m = body.w * .06;
+    const x = Math.max(Math.floor(Math.min(...parts.map(b => b.x)) - m), 0);
+    const y = Math.max(Math.floor(Math.min(...parts.map(b => b.y)) - m), 0);
+    patch = { x, y, w: Math.min(Math.ceil(Math.max(...parts.map(b => b.x + b.w)) + m), w) - x,
+      h: Math.min(Math.ceil(Math.max(...parts.map(b => b.y + b.h)) + m), h) - y };
+  }
+  return { w, h, img: fromPixels(data, w, h), bits: bits.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h, img: fromPixels(b.data, b.w, b.h) })), face, wheels: frame === "ride" ? wheelsOf(q, body) : [], patch };
 }
 
 /** Draws the face again with its lids part way down and its mouth part way open. */
@@ -49,10 +66,15 @@ function express(a: Actor, into: HTMLCanvasElement, blink: number, mouth: number
   }
   const M = F.mouth; if (M && mouth > .08) {
     const wide = F.eyes.length ? (F.eyes[1].x - F.eyes[0].x) * .27 : Math.max(M.w * .9, F.head.half * .2), W = Math.max(wide, Math.min(M.w, wide * 1.35)) * (1 - mouth * .12), H = W * (.22 + mouth * .72), x = M.x + M.w / 2, y = M.y + M.h / 2;
-    g.fillStyle = F.skin; for (const i of M.dots) g.fillRect(i % a.w - 1.5, Math.floor(i / a.w) - 1.5, 4, 4);
+    g.fillStyle = F.skin;
+    for (const i of M.dots) g.fillRect(i % a.w, Math.floor(i / a.w), 1, 1);
     const lips = new Path2D(); lips.moveTo(x - W / 2, y - H * .38); lips.quadraticCurveTo(x, y - H * .5, x + W / 2, y - H * .42); lips.bezierCurveTo(x + W * .52, y + H * .35, x + W * .2, y + H * .62, x, y + H * .6); lips.bezierCurveTo(x - W * .24, y + H * .6, x - W * .52, y + H * .3, x - W / 2, y - H * .38); lips.closePath();
     g.fillStyle = "#6d1f2c"; g.fill(lips); g.save(); g.clip(lips); g.fillStyle = "#f0717d"; g.beginPath(); g.ellipse(x, y + H * .62, W * .34, H * .36, 0, 0, 7); g.fill(); g.restore(); g.strokeStyle = "#17120f"; g.lineWidth = F.lash * .8; g.stroke(lips);
   }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(a.img, -P.x, -P.y);
+  g.globalCompositeOperation = "source-over";
 }
 
 const VERT = `#version 300 es
@@ -60,13 +82,16 @@ in vec2 p; out vec2 uv; uniform vec2 size,anchor,place,screen; uniform float sca
 mat2 rot(float a){ return mat2(cos(a),sin(a),-sin(a),cos(a)); }
 void main(){ uv=p; vec2 q=p*size;
   // The head moves on the neck. Hands held up beside it stay with the arms.
-  float up=smoothstep(neck+size.y*.045,neck-size.y*.05,q.y)*(1.-smoothstep(half_*1.05,half_*1.7,abs(q.x-headx)));
+  float up=(1.-smoothstep(neck-size.y*.05,neck+size.y*.045,q.y))*(1.-smoothstep(half_*1.05,half_*1.7,abs(q.x-headx)));
   vec2 pivot=vec2(headx,neck); q=mix(q,pivot+rot(tilt)*(q-pivot),up); q.y+=bob*up;
-  float high=clamp((body.y-q.y)/(body.y-body.x),0.,1.2); q.y-=breath*high*(1.-up*.35); q.x+=lean*high*high; q.x+=(q.x-headx)*breath*.0016*(1.-up);
+  float high=clamp((body.y-q.y)/max(body.y-body.x,1.),0.,1.2); q.y-=breath*high*(1.-up*.35); q.x+=lean*high*high; q.x+=(q.x-headx)*breath*.0016*(1.-up);
   q-=anchor; q*=vec2(1.+squash*.6,1.-squash); q.x*=flip; q=rot(turn)*q*scale+place; gl_Position=vec4(q/screen*2.-1.,0,1); gl_Position.y*=-1.; }`;
 const FRAG = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o; uniform sampler2D img,facet; uniform vec4 patch_; uniform vec3 tint,rim; uniform vec2 px; uniform float side,dark,blur;
-void main(){ vec4 c=texture(img,uv,blur); vec2 f=(uv-patch_.xy)/max(patch_.zw,vec2(1e-6)); if(patch_.z>0.&&all(greaterThan(f,vec2(.01)))&&all(lessThan(f,vec2(.99)))) c=texture(facet,f);
+void main(){ vec4 c=texture(img,uv,blur); vec2 f=(uv-patch_.xy)/max(patch_.zw,vec2(1e-6)); if(patch_.z>0.&&all(greaterThan(f,vec2(0.)))&&all(lessThan(f,vec2(1.)))) {
+    vec2 edge=min(f,1.-f); float mixPatch=smoothstep(0.,.04,min(edge.x,edge.y));
+    c=mix(c,texture(facet,f),mixPatch);
+  }
   if(c.a<.002) discard; vec3 k=c.rgb/c.a; float l=dot(k,vec3(.3,.59,.11));
   // Light from the scene: it tints him, falls from one side and catches the edge.
   k=mix(k,k*tint,.85); k*=1.+.13*side*(uv.x-.5)-.1*(uv.y-.4);
@@ -79,7 +104,7 @@ export class Troupe {
   constructor(private id: string, private cast: Pose[], private frames: Frame[]) {}
   get(n: number) { return this.actors.get(n) ?? null; }
   want(n: number) {
-    let p = this.asked.get(n); if (!p) { p = fetch(poseUrl(this.id, n)).then((r) => { if (!r.ok) throw new Error("A picture of the character is missing."); return r.blob(); }).then((b) => createImageBitmap(b)).then((img) => { this.actors.set(n, meet(img, this.frames[n] ?? this.cast[n].frame)); img.close(); this.version++; }); p.catch(() => this.asked.delete(n)); this.asked.set(n, p); } return p;
+    let p = this.asked.get(n); if (!p) { p = fetch(poseUrl(this.id, n)).then((r) => { if (!r.ok) throw new Error("A picture of the character is missing."); return r.blob(); }).then((b) => createImageBitmap(b)).then((img) => { this.actors.set(n, meet(img, this.frames[n] ?? this.cast[n].frame, this.cast[n])); img.close(); this.version++; }); p.catch(() => this.asked.delete(n)); this.asked.set(n, p); } return p;
   }
   private keys = new Map<number, string>();
   /** The colour a picture is known for, once skin, greys and blacks are left out. */
@@ -100,12 +125,16 @@ export class Puppet {
     for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i)!.name; this.u[n] = gl.getUniformLocation(p, n); }
     const X = 20, Y = 44, v: number[] = []; for (let y = 0; y < Y; y++) for (let x = 0; x < X; x++) { const a = x / X, b = (x + 1) / X, c = y / Y, d = (y + 1) / Y; v.push(a, c, b, c, a, d, a, d, b, c, b, d); } this.count = v.length / 2;
     gl.bindVertexArray(gl.createVertexArray()); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); const at = gl.getAttribLocation(p, "p"); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.viewport(0, 0, w, h); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.uniform1i(this.u.img, 0); gl.uniform1i(this.u.facet, 1); this.patch = this.texture(false);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.viewport(0, 0, w, h); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.uniform1i(this.u.img, 0); gl.uniform1i(this.u.facet, 1); gl.activeTexture(gl.TEXTURE1);
+    this.patch = this.texture(false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.activeTexture(gl.TEXTURE0);
   }
   private texture(mips: boolean) { const { gl } = this, t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; }
   dispose() { this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
   /** Draws one picture and returns the canvas it is on. x and y are where its feet, or its lower edge, go; size is how tall it stands. */
   draw(a: Actor, p: Held) {
+    if (a.intact) p = { ...p, tilt: 0, bob: 0, lean: 0, breath: 0, squash: 0, blink: 0, mouth: 0 };
     const { gl, u } = this, F = a.face, B = F.body, scale = p.size / B.h, set = (k: string, x: number) => gl.uniform1f(u[k], x); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.activeTexture(gl.TEXTURE0);
     let t = this.skins.get(a); if (!t) { if (this.skins.size > 14) { const [k, old] = this.skins.entries().next().value!; gl.deleteTexture(old); this.skins.delete(k); } t = this.texture(true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, a.img); gl.generateMipmap(gl.TEXTURE_2D); this.skins.set(a, t); } gl.bindTexture(gl.TEXTURE_2D, t);
     const blink = F.eyes.length ? Math.round((p.blink ?? 0) * 2) / 2 : 0, mouth = F.mouth ? Math.round((p.mouth ?? 0) * 5) / 5 : 0, P = a.patch, live = !!P && (blink > 0 || mouth > 0);

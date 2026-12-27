@@ -4,7 +4,7 @@ import { DOES, doingOf, HOME, MOODS, PLACES, read, WEATHERS, type Doing, type Mo
 import type { Words } from "./hooks.ts";
 import { linesOf, UNSUNG, withLyrics, type Lyrics } from "./lyrics.ts";
 import { ENERGY_RATE, type Song } from "./song.ts";
-import type { Film, Pose } from "./types.ts";
+import { DEFAULT_CAST_LENGTH, type Film, type Pose } from "./types.ts";
 
 export type OpenId = "wakes" | "player" | "lights";
 export const OPENS: { id: OpenId; name: string; about: string }[] = [
@@ -28,7 +28,7 @@ export type CastEdit = { open: OpenId; seconds: number;
   face: number | null; does: Record<number, Doing>;
   /** The line the reel begins with. Null starts at the chorus. */
   first: number | null; each: Record<string, Cue> };
-export const AS_CAST: CastEdit = { open: "wakes", seconds: 15, words: "world", lips: true, energy: .6, face: null, does: {}, first: null, each: {} };
+export const AS_CAST: CastEdit = { open: "wakes", seconds: DEFAULT_CAST_LENGTH, words: "world", lips: true, energy: .6, face: null, does: {}, first: null, each: {} };
 
 export type Into = "none" | "cut" | "whip" | "zoom" | "iris" | "flash";
 export type Move = "in" | "out" | "left" | "right" | "up";

@@ -1,7 +1,7 @@
 import { mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MOST_PHOTOS } from "../photos.ts";
-import { MOST_POSES, PHOTO_KINDS, SITE_TYPES, type Film, type Photo, type Pose } from "../types.ts";
+import { CAST_LENGTHS, DEFAULT_CAST_LENGTH, MOST_POSES, PHOTO_KINDS, SITE_TYPES, type Film, type Photo, type Pose } from "../types.ts";
 import { shoot } from "./film.ts";
 
 export const LIBRARY = join(process.cwd(), "library");
@@ -59,7 +59,7 @@ export async function addPhotos(b: Record<string, unknown>) {
 /** A character with no pictures yet. */
 export async function addCast(b: Record<string, unknown>) {
   await studio.ready; const now = Date.now();
-  const f: Film = { id: `cast-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: 0, status: "done", message: "Done", frames: 0, total: 0, title: String(b.title ?? "").trim().slice(0, 60) || `Character, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], cast: [] };
+  const f: Film = { id: `cast-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: CAST_LENGTHS.find(length => length === Number(b.seconds)) ?? DEFAULT_CAST_LENGTH, status: "done", message: "Done", frames: 0, total: 0, title: String(b.title ?? "").trim().slice(0, 60) || `Character, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], cast: [] };
   studio.films.set(f.id, f); await save(f); return f;
 }
 let turn: Promise<unknown> = Promise.resolve();

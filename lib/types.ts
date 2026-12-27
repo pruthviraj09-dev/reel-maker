@@ -12,6 +12,8 @@ export type Photo = { w: number; h: number; x: number; y: number;
 /** One picture of a character. `back` is the colour that was behind them, and `wear` the colour at the bottom of the picture. */
 export type Pose = { name: string; w: number; h: number; frame: "close" | "whole" | "ride" | "card"; back: string; wear: number[] };
 export const MOST_POSES = 40;
+export const CAST_LENGTHS = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60] as const;
+export const DEFAULT_CAST_LENGTH = CAST_LENGTHS[0];
 export const poseUrl = (id: string, n: number) => `/api/films/${id}/frames/${String(n).padStart(5, "0")}.png`;
 export const poseThumb = (id: string, n: number) => `/_next/image?url=${encodeURIComponent(poseUrl(id, n))}&w=256&q=75`;
 export const clipUrl = (id: string, n: number, f: number) => `/api/films/${id}/frames/${String(n).padStart(5, "0")}-${String(f).padStart(3, "0")}.jpg`;

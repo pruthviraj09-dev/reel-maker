@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { dropSong, keepSong } from "@/lib/keep";
 import { dropped, pictures, sendCast, unreadable } from "@/lib/recruit";
 import { SITE_NAMES } from "@/lib/hooks";
-import { isActive, MOST_POSES, SITE_TYPES, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
+import { CAST_LENGTHS, DEFAULT_CAST_LENGTH, isActive, MOST_POSES, SITE_TYPES, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
 import { MOST_PHOTOS, PHOTO_TYPES } from "@/lib/photos";
 import { isVideo } from "@/lib/clip";
 import { sendPhotos, unread } from "@/lib/negative";
@@ -16,6 +16,7 @@ export function Home() {
   const [url, setUrl] = useState(""), [type, setType] = useState<SiteType>("song"), [layout, setLayout] = useState("wide"), [click, setClick] = useState(""), [hide, setHide] = useState(""), [seconds, setSeconds] = useState("");
   const [from, setFrom] = useState<"site" | "photos" | "cast">("site"), [about, setAbout] = useState<PhotoType>("moments"), [adding, setAdding] = useState<[number, number] | null>(null), [over, setOver] = useState(false), [ready, setReady] = useState("");
   const [people, setPeople] = useState<{ file: File; url: string }[]>([]), [track, setTrack] = useState<File | null>(null), [lines, setLines] = useState("");
+  const [castLength, setCastLength] = useState<number>(DEFAULT_CAST_LENGTH);
   const load = useCallback(() => fetch("/api/films").then((r) => r.json()).then(setFilms).catch(() => setError("The app isn't answering. Is it still running?")), []);
   useEffect(() => { void load(); }, [load]);
   const active = films?.some(isActive);
@@ -40,7 +41,7 @@ export function Home() {
   async function perform(e: React.FormEvent) {
     e.preventDefault(); if (adding) return; if (!people.length) return setError("Add at least one picture of your character first."); setError(""); setReady(""); setAdding([0, people.length]);
     try {
-      const set = await send("/api/cast", "POST", { title: track?.name.replace(/\.[^.]+$/, "") }), undo = () => send(`/api/films/${set.id}`, "DELETE").catch(() => {}), { bad, kept } = await sendCast(set.id, people.map((p) => p.file), (n) => setAdding([n, people.length])).catch(async (e) => { await undo(); throw e; });
+      const set = await send("/api/cast", "POST", { title: track?.name.replace(/\.[^.]+$/, ""), seconds: castLength }), undo = () => send(`/api/films/${set.id}`, "DELETE").catch(() => {}), { bad, kept } = await sendCast(set.id, people.map((p) => p.file), (n) => setAdding([n, people.length])).catch(async (e) => { await undo(); throw e; });
       if (!kept) { await undo(); throw new Error(unreadable(bad)); }
       if (track) await keepSong(set.id, track); if (lines.trim()) try { localStorage.setItem(`dropcut:lines:${set.id}`, lines); } catch { /* storage is full or off */ }
       if (bad.length) { setError(unreadable(bad)); setReady(set.id); await load(); } else router.push(`/film/${set.id}`);
@@ -68,6 +69,7 @@ export function Home() {
           <div className="songbox"><b>Song</b><label className="plain file">{track ? "Change the song" : "Choose a song or video"}<input type="file" accept="audio/*,video/*,.mov,.mkv" disabled={!!adding} onChange={(e) => { setTrack(e.target.files?.[0] ?? track); e.target.value = ""; }} /></label><p className="hint">{track ? track.name : "MP3, MP4 or similar. Without one, a built-in track plays."}</p></div>
           <label className="linebox"><b>Lyrics</b><textarea rows={5} value={lines} disabled={!!adding} onChange={(e) => setLines(e.target.value)} placeholder={"One line on each row.\nEnglish, Hindi or Hinglish."} /></label>
         </div>
+        <label className="linebox"><b>Reel length</b><select value={castLength} onChange={(e) => setCastLength(Number(e.target.value))} disabled={!!adding}>{CAST_LENGTHS.map((length) => <option key={length} value={length}>{length === 60 ? "1 minute" : `${length} seconds`}</option>)}</select></label>
         {error && <p className="bad" role="alert">{error} {ready && <Link href={`/film/${ready}`}>Carry on with the rest</Link>}</p>}
         <button className="go wide" disabled={!!adding}>{adding ? "Getting them ready" : "Make the reel"}</button>
       </form> : from === "photos" ? <>

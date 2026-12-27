@@ -82,6 +82,10 @@ export class Theatre {
   /** Where they stand and how large. Every picture is matched by the size of the head, so they never grow or shrink between scenes. */
   private hold(a: Act, act: Actor | null, t: number, plan: Plan): Held {
     const P = PLACE[a.place], B = act?.face.body ?? { x: 0, y: 0, w: 1, h: 1 }, head = act ? Math.max(act.face.neck - B.y, B.h * .12) : 1, by = (want: number) => want / head * B.h, floor = P.floor ?? 1560;
+    if (act?.intact) {
+      const size = Math.min(a.near ? 1150 : 1000, 850 / B.w * B.h);
+      return { x: 540, y: Math.min(floor + 20, 1570), size };
+    }
     if (a.frame === "ride") { const s = Math.min(850 / B.w * B.h, 1000); return { x: 540 - a.way * 8 + Math.sin(t * .9) * 18, y: floor + 118, size: s }; }
     if (a.frame === "card") return { x: 540, y: 1560, size: Math.min(860, 820 / B.w * B.h) };
     if (a.frame === "close") { const s = by(a.near ? 960 : 850), under = (B.y + B.h - (act?.face.neck ?? 0)) / B.h * s; return { x: 540 + a.way * (a.near ? 10 : 22) - ((act?.face.head.x ?? 0) - B.x - B.w / 2) / B.h * s * .5, y: Math.max((a.near ? 1190 : 1470) + under, 2010), size: s }; }
@@ -95,7 +99,7 @@ export class Theatre {
       bob: nod * 17 * E * soft * (a.frame === "close" ? 1.7 : 1), tilt: sway * .052 * E * soft + (a.does === "sing" ? Math.sin(T * 3.1) * .03 : 0), lean: sway * (a.frame === "close" ? 24 : 15) * E * soft, breath: 5 + Math.sin(T * 2.4) * 5, turn: (floats ? Math.sin(T * .9) * .05 : 0) + (a.frame === "ride" ? Math.sin(T * 1.6) * .008 : 0), squash: (1 - come) * -.1 + (turned < 1 || (D > 0 && D < .34) ? (1 - turned) * .11 : 0) + land + nod * .012 * E,
       tint: P.tint, rim: P.rim, side: P.side, blink: this.blink(T, plan.acts!.seed + a.pose), mouth: plan.acts!.lips && a.does !== "sleep" && a.does !== "mad" ? this.mouth(plan, T) : 0 };
     // Keep the complete pose inside the camera even at the peak of a push-in.
-    if (a.frame !== "close" && !a.near || a.frame === "ride" || a.frame === "card") {
+    if (act.intact || (a.frame !== "close" && !a.near) || a.frame === "ride" || a.frame === "card") {
       const body = act.face.body;
       const halfWidth = (W / 2 - 60) / cam.zoom;
       const center = W / 2 + cam.x;
