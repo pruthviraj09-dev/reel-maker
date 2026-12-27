@@ -48,3 +48,8 @@ export const PHOTO_IDEAS: Record<PhotoType, Ideas> = {
     endings: ["more on my page", "which one would you pick", "let's make yours", "back to work", "tell me what to make next", "say hi"],
   },
 };
+
+export const CAST_IDEAS: Ideas = {
+  openings: [["my pfp heard this song", "watch"], ["don't tap my profile picture", "you woke him up"], ["he's just a pfp", "until the chorus"], ["i drew him", "he learned the lyrics"], ["pov you're my pfp", "and this comes on"], ["he has one job", "sit still"], ["wait for the drop", "he can't"], ["my profile picture", "has main character energy"], ["press play", "and don't blink"]],
+  endings: ["ok back to being a pfp", "which song next", "he's asleep again", "shh, act normal", "send this to your pfp", "same circle tomorrow", "tag who should be next"],
+};

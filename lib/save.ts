@@ -9,6 +9,7 @@ export async function makeVideo(o: { film: { id: string; frames: number }; plan:
   if (!(await canEncodeVideo("avc", { width: W, height: H, bitrate }))) throw new Error("This browser can't save MP4 video. Try Chrome or Edge.");
   if (o.audio && !(await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: o.audio.sampleRate, bitrate: 192_000 }))) throw new Error("This browser can't save MP4 sound. Try Chrome or Edge, or export without the song.");
   await loadFonts();
+  if (o.plan.acts && o.style.troupe) await Promise.all([...new Set([o.plan.acts.face, ...o.plan.acts.list.flatMap((a) => [a.pose, ...(a.calm !== undefined ? [a.calm] : [])])])].map((n) => o.style.troupe!.want(n)));
   const canvas = document.createElement("canvas"), r = new Renderer(canvas, W, H), frames = o.plan.slides ? photoFrames(o.film.id, o.film.frames) : new Frames((n) => frameUrl(o.film.id, n), o.film.frames, W, 40);
   const target = new BufferTarget(), out = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
   const video = new CanvasSource(canvas, { codec: "avc", bitrate, keyFrameInterval: 1 }); out.addVideoTrack(video, { frameRate: FPS });

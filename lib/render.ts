@@ -7,7 +7,9 @@ import { dress, dressed, tapeNoise, THEME, type ThemeId } from "./themes.ts";
 import { Stage3D } from "./stage3d.ts";
 import { backdrop, cased, face, type Lettering, type Letterings } from "./lettering.ts";
 import type { PageMark, Tune } from "./tune.ts";
-import { clipUrl, FPS, frameUrl, smallUrl, type Photo } from "./types.ts";
+import type { Troupe } from "./puppet.ts";
+import { Theatre } from "./theatre.ts";
+import { clipUrl, FPS, frameUrl, smallUrl, type Photo, type Pose } from "./types.ts";
 
 export type VibeId = "cinema" | "dream" | "night" | "clean";
 export const VIBES: { id: VibeId; name: string; about: string }[] = [
@@ -24,7 +26,9 @@ const GRADE: Record<VibeId, number[]> = {
   clean: [0, 1, 0, 0, 0, 0, 0],
 };
 const LINK = `600 1px "Archivo Variable"`;
-export type Style = { vibe: VibeId; tune: Tune; mark: PageMark; text: Letterings; photos?: Photo[] };
+export type Style = { vibe: VibeId; tune: Tune; mark: PageMark; text: Letterings; photos?: Photo[];
+  /** Only for a character: their pictures, and the ones that have been taken apart to move. */
+  cast?: Pose[]; troupe?: Troupe };
 
 gsap.registerPlugin(CustomEase);
 /** Drawn by hand: a slight overshoot, then it settles. */
@@ -99,7 +103,7 @@ export class Renderer {
   }
   private room: Darkroom | null = null; private makeRoom: () => Darkroom;
   private back = "#000000"; private look!: Lettering; private exposed = false; private stage: Stage3D | null = null; private veil = document.createElement("canvas"); private tiny = document.createElement("canvas");
-  dispose() { this.stage?.dispose(); this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
+  dispose() { this.stage?.dispose(); this.theatre?.dispose(); this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
   /** Averages several filmed frames into one picture. This is what gives fast scrolling its motion blur. */
   private expose(list: { img: ImageBitmap; weight: number }[]) {
     const { gl } = this; gl.useProgram(this.copy); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.bindTexture(gl.TEXTURE_2D, this.one); gl.enable(gl.BLEND); let total = 0;
@@ -113,6 +117,13 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sum); if (ok) gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade); return ok;
   }
 
+  private theatre: Theatre | null = null;
+  /** The same, for a character: the scene is drawn first, then graded like film. */
+  private play(plan: Plan, t: number, style: Style) {
+    if (!style.troupe || !style.cast) return false; this.theatre ??= new Theatre(this.w, this.h); const { gl } = this, made = this.theatre.draw(plan, style.troupe, style.cast, style.text.lyrics, t);
+    gl.bindTexture(gl.TEXTURE_2D, this.sum); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, made); gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade); return true;
+  }
+
   /** Draws the reel at time t. `pic` returns a filmed frame, or null if it isn't loaded. */
   draw(plan: Plan, style: Style, t: number, pic: (n: number) => ImageBitmap | null, detail = 6) {
     const { ctx, w, h } = this, { mark, text } = style, theme = plan.theme, left = 1 - t / LOOP;
@@ -122,19 +133,19 @@ export class Renderer {
       this.paint(plan, style, t, pic, detail); ctx.globalAlpha = left * left * (3 - 2 * left); ctx.drawImage(this.last, 0, 0); ctx.globalAlpha = 1;
     } else this.paint(plan, style, t, pic, detail);
     const L = { opening: dressed(text.opening, theme, "opening"), ending: dressed(text.ending, theme, "ending"), lyric: dressed(text.lyrics, theme, "lyrics"), caption: dressed(text.captions, theme, "lyrics") };
-    for (const x of plan.texts) if (x.style !== "window" && t >= x.start && t < x.end) { if (x.role === "lyric") this.sing(x, t, plan, L.lyric); else if (x.role === "caption") this.sing(x, t, plan, x.look ? dressed(x.look, theme, "lyrics") : L.caption); else this.write(x, t, plan, x.role === "first" || x.role === "second" ? L.opening : L.ending); }
+    for (const x of plan.texts) if (x.style !== "window" && !x.world && t >= x.start && t < x.end) { if (x.role === "lyric") this.sing(x, t, plan, L.lyric); else if (x.role === "caption") this.sing(x, t, plan, x.look ? dressed(x.look, theme, "lyrics") : L.caption); else this.write(x, t, plan, x.role === "first" || x.role === "second" ? L.opening : L.ending); }
     if (plan.tag) this.tag(plan, t);
-    if (mark.name.trim()) this.sign(mark, t, plan.duration);
+    if (mark.name.trim()) this.sign(mark, t, plan);
   }
   private last = document.createElement("canvas");
 
   /** Everything except the words. */
-  private paint(plan: Plan, { vibe, tune, text, photos }: Style, t: number, pic: (n: number) => ImageBitmap | null, detail: number) {
-    const { ctx, w, h, gl, u } = this, themed = !!plan.theme && plan.theme !== "plain", over = Math.min(t, plan.duration - .002), now = frameAt(plan, plan.loop ? over : t), end = t - plan.endingAt; let drawn = false; ctx.globalAlpha = 1; ctx.filter = "none"; this.back = backdrop(end < 0 ? text.opening : text.ending, plan.type, plan.cut); this.kind = plan.type; this.look = end < 0 ? text.opening : text.ending; ctx.fillStyle = now || t < plan.drop ? this.back : "#000"; ctx.fillRect(0, 0, w, h);
+  private paint(plan: Plan, style: Style, t: number, pic: (n: number) => ImageBitmap | null, detail: number) {
+    const { ctx, w, h, gl, u } = this, { vibe, tune, text, photos } = style, themed = !!plan.theme && plan.theme !== "plain", over = Math.min(t, plan.duration - .002), now = frameAt(plan, plan.loop ? over : t), end = t - plan.endingAt; let drawn = false; ctx.globalAlpha = 1; ctx.filter = "none"; this.back = backdrop(end < 0 ? text.opening : text.ending, plan.type, plan.cut); this.kind = plan.type; this.look = end < 0 ? text.opening : text.ending; ctx.fillStyle = now || t < plan.drop ? this.back : "#000"; ctx.fillRect(0, 0, w, h);
     // Starting the 3D stage mid-frame can blank the picture, so have it ready first.
     if (plan.cut === "twist") this.stage ??= new Stage3D(this.glc, w, h);
     if (now) {
-      const list = plan.slides ? [] : shutter(plan, plan.loop ? over : t, detail, tune.blur).flatMap(({ n, weight }) => { const img = pic(n); return img ? [{ img, weight }] : []; }), laid = !!plan.slides && this.lay(plan, t, tune.blur, pic, photos ?? []);
+      const list = plan.slides || plan.acts ? [] : shutter(plan, plan.loop ? over : t, detail, tune.blur).flatMap(({ n, weight }) => { const img = pic(n); return img ? [{ img, weight }] : []; }), laid = plan.acts ? this.play(plan, plan.loop ? over : t, style) : !!plan.slides && this.lay(plan, t, tune.blur, pic, photos ?? []);
       // If the preview is still loading, hold the last picture instead of going black.
       if (list.length || laid || this.exposed) {
         drawn = true;
@@ -144,11 +155,11 @@ export class Renderer {
         const lean = riding ? Math.sin(since / plan.beat * Math.PI / 8) * clamp((now.speed - 1) / 5) * .02 * tune.lean : 0;
         set("shape", w / h); set("rot", lean); set("zoom", 1.004 + Math.abs(lean) * 1.8 + hit * .2 + pulse * .012); set("gain", 1 + pulse * .1);
         set("push", hit * .3 + clamp((now.speed - 3) / 80, 0, .06) * tune.blur); set("split", hit * .022); set("flash", since >= 0 && plan.drop ? Math.exp(-since * 8) * .8 * tune.punch : 0);
-        set("dim", themed ? 0 : plan.loop && end >= 0 ? (plan.outro ? .42 * out3(end / .9) : 0) : plan.cut === "wall" ? .56 * (since < 0 ? 1 - into(clamp((since + .3) / .3)) : plan.outro ? out3(end / .5) : 0) : plan.cut === "dare" && plan.outro && end > 0 ? .42 * out3(end / .9) : plan.cut === "twist" && t < plan.turn ? .22 : 0); set("seed", Math.floor(t * 24) * 7.13 % 91);
+        set("dim", themed || plan.acts ? 0 : plan.loop && end >= 0 ? (plan.outro ? .42 * out3(end / .9) : 0) : plan.cut === "wall" ? .56 * (since < 0 ? 1 - into(clamp((since + .3) / .3)) : plan.outro ? out3(end / .5) : 0) : plan.cut === "dare" && plan.outro && end > 0 ? .42 * out3(end / .9) : plan.cut === "twist" && t < plan.turn ? .22 : 0); set("seed", Math.floor(t * 24) * 7.13 % 91);
         gl.uniform2f(u.shift, Math.sin(since * 61) * hit * .008, Math.cos(since * 53) * hit * .008);
         ["contrast", "sat", "warm", "lift", "glow", "grain", "vig"].forEach((k, i) => set(k, g[i])); set("tape", tapeNoise(plan, t));
         gl.drawArrays(gl.TRIANGLES, 0, 3); if (!themed) this.compose(plan, t);
-        if (tune.bar && riding && !plan.slides && !themed) this.scrollBar(plan, t, now.frame);
+        if (tune.bar && riding && !plan.slides && !plan.acts && !themed) this.scrollBar(plan, t, now.frame);
       }
     }
     if (themed) dress(ctx, drawn ? this.glc : null, plan, t);
@@ -222,15 +233,18 @@ export class Renderer {
   }
 
   /** The page name, still in a corner or drifting slowly through the picture. */
-  private sign(m: PageMark, t: number, length: number) {
-    const { ctx, w, h } = this, k = w / 1080, name = m.name.trim(); ctx.save(); let size = 48; ctx.font = LINK.replace("1px", `${size * k}px`); const most = w * .6, wide0 = ctx.measureText(name).width; if (wide0 > most) { size *= most / wide0; ctx.font = LINK.replace("1px", `${size * k}px`); }
+  private sign(m: PageMark, t: number, plan: Plan) {
+    const length = plan.duration, { ctx, w, h } = this, k = w / 1080, name = m.name.trim(); ctx.save(); let size = 48; ctx.font = LINK.replace("1px", `${size * k}px`); const most = w * .6, wide0 = ctx.measureText(name).width; if (wide0 > most) { size *= most / wide0; ctx.font = LINK.replace("1px", `${size * k}px`); }
     const wide = ctx.measureText(name).width, a = t / length * Math.PI * 2, still = m.mode === "still";
     // A slow drift: one lap takes about 20 seconds, and a short reel gets a smaller lap instead of a faster one.
     // Whole laps, so the name is back where it began when the reel starts again.
     const laps = Math.max(1, Math.round(length / 20)), reach = Math.min(1, length / laps / 20), side = Math.min(w * .28, w * .46 - wide / 2) * reach;
-    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), y = still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
+    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), own = plan.acts ? this.clear(plan, t, still) + (still ? 0 : .012 * Math.sin(a * 3 + 1)) : null, y = own !== null ? h * own : still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
     ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.globalAlpha = .3 + .65 * clamp(m.strength); ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = 12 * k; ctx.fillStyle = "#fff"; ctx.fillText(name, x, y); ctx.restore();
   }
+
+  /** A height that keeps the page name off a character's face and out of the lyrics. */
+  private clear(plan: Plan, t: number, still: boolean) { const a = plan.acts!.list.findLast((a) => t >= a.start); return !still && a && t >= plan.drop && t < plan.endingAt && a.frame !== "close" && a.frame !== "card" ? .7 : still ? .108 : .118; }
 
   /** A phone-style scroll bar, so it reads as somebody moving down a page. */
   private scrollBar(plan: Plan, t: number, frame: number) {
@@ -356,5 +370,5 @@ export function shutter(plan: Plan, t: number, detail: number, blur = .75) {
 }
 /** Every picture needed to draw one moment, counting the end of the reel while it lingers under the start. */
 export const framesFor = (plan: Plan, t: number, detail = 6, blur = .75): number[] => (plan.loop && t >= 0 && t < LOOP ? [...needed(plan, t, detail, blur), ...needed(plan, plan.slides ? plan.duration + t : plan.duration - .002, detail, blur)] : needed(plan, t, detail, blur));
-const needed = (plan: Plan, t: number, detail: number, blur: number) => { if (!plan.slides) return shutter(plan, t, detail, blur).map((x) => x.n); if (t >= plan.duration && !plan.loop) return []; const { now, before } = slidesAt(plan, t); return [now, ...(before ? [before] : [])].flatMap((s) => picturesFor(plan, s, t)); };
+const needed = (plan: Plan, t: number, detail: number, blur: number) => { if (plan.acts) return []; if (!plan.slides) return shutter(plan, t, detail, blur).map((x) => x.n); if (t >= plan.duration && !plan.loop) return []; const { now, before } = slidesAt(plan, t); return [now, ...(before ? [before] : [])].flatMap((s) => picturesFor(plan, s, t)); };
 export const frameCount = (plan: Plan) => Math.round(plan.duration * FPS);

@@ -2,8 +2,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { dropSong, keepSong } from "@/lib/keep";
+import { dropped, pictures, sendCast, unreadable } from "@/lib/recruit";
 import { SITE_NAMES } from "@/lib/hooks";
-import { isActive, SITE_TYPES, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
+import { isActive, MOST_POSES, SITE_TYPES, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
 import { MOST_PHOTOS, PHOTO_TYPES } from "@/lib/photos";
 import { isVideo } from "@/lib/clip";
 import { sendPhotos, unread } from "@/lib/negative";
@@ -12,7 +14,8 @@ import { progress, send, Strip } from "./Strip";
 export function Home() {
   const router = useRouter(), [films, setFilms] = useState<FilmSummary[] | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [url, setUrl] = useState(""), [type, setType] = useState<SiteType>("song"), [layout, setLayout] = useState("wide"), [click, setClick] = useState(""), [hide, setHide] = useState(""), [seconds, setSeconds] = useState("");
-  const [from, setFrom] = useState<"site" | "photos">("site"), [about, setAbout] = useState<PhotoType>("moments"), [adding, setAdding] = useState<[number, number] | null>(null), [over, setOver] = useState(false), [ready, setReady] = useState("");
+  const [from, setFrom] = useState<"site" | "photos" | "cast">("site"), [about, setAbout] = useState<PhotoType>("moments"), [adding, setAdding] = useState<[number, number] | null>(null), [over, setOver] = useState(false), [ready, setReady] = useState("");
+  const [people, setPeople] = useState<{ file: File; url: string }[]>([]), [track, setTrack] = useState<File | null>(null), [lines, setLines] = useState("");
   const load = useCallback(() => fetch("/api/films").then((r) => r.json()).then(setFilms).catch(() => setError("The app isn't answering. Is it still running?")), []);
   useEffect(() => { void load(); }, [load]);
   const active = films?.some(isActive);
@@ -33,17 +36,41 @@ export function Home() {
     } catch (e) { setError((e as Error).message); }
     setAdding(null);
   }
+  const meet = (files: File[]) => { const got = pictures(files); setOver(false); setError(""); if (!got.length) return setError("Those aren't pictures. Choose PNG, JPG or WebP files."); setPeople((had) => [...had, ...got.filter((f) => !had.some((h) => h.file.name === f.name && h.file.size === f.size)).map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, MOST_POSES)); };
+  async function perform(e: React.FormEvent) {
+    e.preventDefault(); if (adding) return; if (!people.length) return setError("Add at least one picture of your character first."); setError(""); setReady(""); setAdding([0, people.length]);
+    try {
+      const set = await send("/api/cast", "POST", { title: track?.name.replace(/\.[^.]+$/, "") }), undo = () => send(`/api/films/${set.id}`, "DELETE").catch(() => {}), { bad, kept } = await sendCast(set.id, people.map((p) => p.file), (n) => setAdding([n, people.length])).catch(async (e) => { await undo(); throw e; });
+      if (!kept) { await undo(); throw new Error(unreadable(bad)); }
+      if (track) await keepSong(set.id, track); if (lines.trim()) try { localStorage.setItem(`dropcut:lines:${set.id}`, lines); } catch { /* storage is full or off */ }
+      if (bad.length) { setError(unreadable(bad)); setReady(set.id); await load(); } else router.push(`/film/${set.id}`);
+    } catch (e) { setError((e as Error).message); }
+    setAdding(null);
+  }
   async function remove(f: FilmSummary) {
-    if (!confirm(`Delete ${f.photos ? "the photos in" : "the film of"} "${f.title}" and every reel saved from it? This can't be undone.`)) return;
-    try { await send(`/api/films/${f.id}`, "DELETE"); await load(); } catch (e) { setError((e as Error).message); }
+    if (!confirm(`Delete ${f.photos ? "the photos in" : f.cast ? "the pictures in" : "the film of"} "${f.title}" and every reel saved from it? This can't be undone.`)) return;
+    try { await send(`/api/films/${f.id}`, "DELETE"); if (f.cast) await dropSong(f.id); await load(); } catch (e) { setError((e as Error).message); }
   }
 
   return (
     <main className="home">
       <header className="top"><span className="mark">Dropcut</span></header>
       <div className="ask">
-      <div className="ways" role="group" aria-label="Make a reel from"><button aria-pressed={from === "site"} onClick={() => { setFrom("site"); setError(""); }}>From a website</button><button aria-pressed={from === "photos"} onClick={() => { setFrom("photos"); setError(""); }}>From photos</button></div>
-      {from === "photos" ? <>
+      <div className="ways" role="group" aria-label="Make a reel from"><button aria-pressed={from === "site"} onClick={() => { setFrom("site"); setError(""); }}>From a website</button><button aria-pressed={from === "photos"} onClick={() => { setFrom("photos"); setError(""); }}>From photos</button><button aria-pressed={from === "cast"} onClick={() => { setFrom("cast"); setError(""); }}>From my character</button></div>
+      {from === "cast" ? <form key="cast" className="paste" onSubmit={perform}>
+        <h1 className="big">Your pfp acts out the song.</h1>
+        <div className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); void dropped(e.dataTransfer.items).then(meet, () => meet([])); }}>
+          <input type="file" accept="image/*" multiple disabled={!!adding} aria-label="Pictures of your character" onChange={(e) => { meet([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          {adding ? <><b role="status">Cutting out {Math.min(adding[0] + 1, adding[1])} of {adding[1]}</b><progress value={adding[0]} max={adding[1]} aria-label="Cutting out pictures" /></> : <><b>{people.length ? "Add more pictures" : "Choose pictures of your character"}</b><span>One is enough. More poses and faces give them more to act with. You can drop a whole folder here.</span></>}
+        </div>
+        <div className="troupe">{people.map((p, i) => <button key={p.url} type="button" disabled={!!adding} onClick={() => { URL.revokeObjectURL(p.url); setPeople(people.filter((_, k) => k !== i)); }} aria-label={`Take out ${p.file.name}`} title={`Take out ${p.file.name}`}><img src={p.url} alt="" /></button>)}{!adding && <label className="plain file">Choose a folder<input type="file" multiple {...{ webkitdirectory: "" }} onChange={(e) => { meet([...(e.target.files ?? [])]); e.target.value = ""; }} /></label>}</div>
+        <div className="brief">
+          <div className="songbox"><b>Song</b><label className="plain file">{track ? "Change the song" : "Choose a song or video"}<input type="file" accept="audio/*,video/*,.mov,.mkv" disabled={!!adding} onChange={(e) => { setTrack(e.target.files?.[0] ?? track); e.target.value = ""; }} /></label><p className="hint">{track ? track.name : "MP3, MP4 or similar. Without one, a built-in track plays."}</p></div>
+          <label className="linebox"><b>Lyrics</b><textarea rows={5} value={lines} disabled={!!adding} onChange={(e) => setLines(e.target.value)} placeholder={"One line on each row.\nEnglish, Hindi or Hinglish."} /></label>
+        </div>
+        {error && <p className="bad" role="alert">{error} {ready && <Link href={`/film/${ready}`}>Carry on with the rest</Link>}</p>}
+        <button className="go wide" disabled={!!adding}>{adding ? "Getting them ready" : "Make the reel"}</button>
+      </form> : from === "photos" ? <>
         <h1 className="big">Drop in photos. Get a reel.</h1>
         <label className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); void choose([...e.dataTransfer.files]); }}>
           <input type="file" accept="image/*,video/*,.mov,.mkv" multiple disabled={!!adding} onChange={(e) => { void choose([...(e.target.files ?? [])]); e.target.value = ""; }} />
@@ -52,7 +79,7 @@ export function Home() {
         {error && <p className="bad" role="alert">{error} {ready && <Link href={`/film/${ready}`}>Carry on with the rest</Link>}</p>}
         <fieldset className="row"><legend>What are they photos of?</legend>{PHOTO_TYPES.map(([id, name]) => <label key={id} className="pick"><input type="radio" name="about" checked={about === id} onChange={() => setAbout(id)} /><span>{name}</span></label>)}</fieldset>
       </> :
-      <form className="paste" onSubmit={submit}>
+      <form key="site" className="paste" onSubmit={submit}>
         <label className="big" htmlFor="url">Paste a website. Get a reel.</label>
         <div className="link"><input id="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="yoursite.com" inputMode="url" autoComplete="off" spellCheck={false} required /><button className="go" disabled={busy}>{busy ? "Starting" : "Film it"}</button></div>
         {error && <p className="bad" role="alert">{error}</p>}
@@ -70,7 +97,7 @@ export function Home() {
       </div>
       {films && films.length > 0 && <section className="shelf" aria-label="Your films">
         {films.map((f) => <article key={f.id}>
-          <div className="edge"><Link href={`/film/${f.id}`}>{f.title}</Link><span>{f.photos ? PHOTO_TYPES.find(([id]) => id === f.about)?.[1] : SITE_NAMES[f.type]}</span><span className="grow">{f.photos ? `${f.frames} ${f.frames === 1 ? "photo" : "photos"}` : f.status === "done" ? `${Math.round(f.frames / 30)} seconds` : progress(f)}</span>{!isActive(f) && <button onClick={() => remove(f)} aria-label={`Delete ${f.title}`}>Delete</button>}</div>
+          <div className="edge"><Link href={`/film/${f.id}`}>{f.title}</Link><span>{f.cast ? "A character" : f.photos ? PHOTO_TYPES.find(([id]) => id === f.about)?.[1] : SITE_NAMES[f.type]}</span><span className="grow">{f.cast ? `${f.frames} ${f.frames === 1 ? "picture" : "pictures"}` : f.photos ? `${f.frames} ${f.frames === 1 ? "photo" : "photos"}` : f.status === "done" ? `${Math.round(f.frames / 30)} seconds` : progress(f)}</span>{!isActive(f) && <button onClick={() => remove(f)} aria-label={`Delete ${f.title}`}>Delete</button>}</div>
           <Link href={`/film/${f.id}`} tabIndex={-1} aria-hidden="true"><Strip film={f} count={14} /></Link>
         </article>)}
       </section>}

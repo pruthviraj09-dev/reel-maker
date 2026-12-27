@@ -23,7 +23,8 @@ export type One = { change?: Change; fit?: "fill" | "whole"; x?: number; y?: num
   /** Words on this photo. Without a place of their own they stay clear of the subject. */
   say?: string; sayX?: number; sayY?: number; look?: Lettering };
 export const AS_SHOT: PhotoEdit = { change: "auto", seconds: 15, drift: .5, length: .5, together: true, how: "words", order: null, each: {} };
-export const LENGTHS = [10, 15, 20, 30, 45, 59];
+/** A reel can be any whole number of seconds between these. */
+export const SHORTEST = 15, MINUTE = 60;
 export const MOST_PHOTOS = 60;
 /** From here on, a set opens on moving film instead of a single picture. */
 export const MANY = 10;

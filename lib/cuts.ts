@@ -90,6 +90,9 @@ export function assemble(songs: Song[], p: Piece[], start: number): Song {
 /** Puts a finished plan at its place in a cut song, with a beat falling where the reel opens. */
 export function settle<T extends Plan>(plan: T, song: Song): T { if (song.start === undefined) return plan; const b = beatOf(song); return { ...plan, songStart: Math.round((song.start + plan.drop - song.firstBeat) / b) * b + song.firstBeat - plan.drop }; }
 
+/** Moves the start back, whole bars at a time, when the song would run out before the reel does. */
+export function within<T extends Plan>(plan: T, song: Song): T { const over = plan.songStart + plan.duration - song.buffer.duration, bar = beatOf(song) * 4; if (over <= .05 || song.buffer.duration < plan.duration + bar) return plan; return { ...plan, songStart: plan.songStart - Math.ceil(over / bar) * bar }; }
+
 /** Loudest moments of a song, for drawing it closely. */
 export const FINE = 200;
 const drawn = new WeakMap<AudioBuffer, Float32Array>();

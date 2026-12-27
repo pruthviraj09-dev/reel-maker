@@ -9,6 +9,11 @@ export type PhotoType = (typeof PHOTO_KINDS)[number];
 export type Photo = { w: number; h: number; x: number; y: number;
   /** For a video clip: how many frames it has. The picture itself is a still from it. */
   clip?: number };
+/** One picture of a character. `back` is the colour that was behind them, and `wear` the colour at the bottom of the picture. */
+export type Pose = { name: string; w: number; h: number; frame: "close" | "whole" | "ride" | "card"; back: string; wear: number[] };
+export const MOST_POSES = 40;
+export const poseUrl = (id: string, n: number) => `/api/films/${id}/frames/${String(n).padStart(5, "0")}.png`;
+export const poseThumb = (id: string, n: number) => `/_next/image?url=${encodeURIComponent(poseUrl(id, n))}&w=256&q=75`;
 export const clipUrl = (id: string, n: number, f: number) => `/api/films/${id}/frames/${String(n).padStart(5, "0")}-${String(f).padStart(3, "0")}.jpg`;
 export type Look = { light: number; colour: number; detail: number; change: number };
 export type Film = {
@@ -18,6 +23,8 @@ export type Film = {
   looks: Look[]; scroll: number[]; notes: string[];
   /** Only for a set of photos. Its pictures are kept the way filmed frames are. */
   photos?: Photo[]; about?: PhotoType;
+  /** Only for a character: every picture of them, cut out of its background. */
+  cast?: Pose[];
 };
 export type FilmSummary = Omit<Film, "looks" | "scroll">;
 export const isActive = (f: FilmSummary) => ["queued", "opening", "scouting", "filming"].includes(f.status);

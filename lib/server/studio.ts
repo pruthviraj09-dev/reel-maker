@@ -1,7 +1,7 @@
 import { mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MOST_PHOTOS } from "../photos.ts";
-import { PHOTO_KINDS, SITE_TYPES, type Film, type Photo } from "../types.ts";
+import { MOST_POSES, PHOTO_KINDS, SITE_TYPES, type Film, type Photo, type Pose } from "../types.ts";
 import { shoot } from "./film.ts";
 
 export const LIBRARY = join(process.cwd(), "library");
@@ -56,6 +56,12 @@ export async function addPhotos(b: Record<string, unknown>) {
   const f: Film = { id: `photos-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: 0, status: "done", message: "Done", frames: 0, total: 0, title: String(b.title ?? "").trim().slice(0, 60) || `Photos, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], about: PHOTO_KINDS.find((x) => x === b.about) ?? "moments", photos: [] };
   studio.films.set(f.id, f); await save(f); return f;
 }
+/** A character with no pictures yet. */
+export async function addCast(b: Record<string, unknown>) {
+  await studio.ready; const now = Date.now();
+  const f: Film = { id: `cast-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: 0, status: "done", message: "Done", frames: 0, total: 0, title: String(b.title ?? "").trim().slice(0, 60) || `Character, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], cast: [] };
+  studio.films.set(f.id, f); await save(f); return f;
+}
 let turn: Promise<unknown> = Promise.resolve();
 /** Keeps one more picture. They take turns, so two sent at once never land on the same number. */
 export function addPhoto(f: Film, data: Uint8Array, p: Photo, clip?: Uint8Array) {
@@ -63,6 +69,15 @@ export function addPhoto(f: Film, data: Uint8Array, p: Photo, clip?: Uint8Array)
     if (f.frames >= MOST_PHOTOS) throw new Error(`A reel can hold ${MOST_PHOTOS} photos.`);
     const dir = join(LIBRARY, f.id, "frames"); await mkdir(dir, { recursive: true }); await writeFile(join(dir, `${String(f.frames).padStart(5, "0")}.jpg`), data); if (clip) await writeFile(join(dir, `${String(f.frames).padStart(5, "0")}.clip`), clip);
     f.photos!.push(p); f.frames = f.total = f.photos!.length; await save(f); return f;
+  });
+  turn = job.catch(() => {}); return job;
+}
+/** Keeps one more picture of a character. */
+export function addPose(f: Film, data: Uint8Array, p: Pose) {
+  const job = turn.then(async () => {
+    if (f.frames >= MOST_POSES) throw new Error(`A character can have ${MOST_POSES} pictures.`);
+    const dir = join(LIBRARY, f.id, "frames"); await mkdir(dir, { recursive: true }); await writeFile(join(dir, `${String(f.frames).padStart(5, "0")}.png`), data);
+    f.cast!.push(p); f.frames = f.total = f.cast!.length; await save(f); return f;
   });
   turn = job.catch(() => {}); return job;
 }

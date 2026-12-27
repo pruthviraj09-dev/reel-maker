@@ -1,6 +1,6 @@
 # Dropcut
 
-Paste a website link, or drop in photos and video clips, and get a 1080x1920 Instagram reel, cut to a song.
+Paste a website link, drop in photos and video clips, or bring your own cartoon character, and get a 1080x1920 Instagram reel, cut to a song.
 
     npm install
     npm run dev      # http://localhost:5230
@@ -14,6 +14,10 @@ Sites that start with a "tap to enter" screen are opened first: it presses the b
 A reel runs up to 59 seconds with its opening and ending. A site that needs longer is split into parts at its own scene changes, so no reel has to rush. Each part has its own opening and ending, and the song carries on between them.
 
 Photo reels are 15 seconds unless you choose otherwise. Photos change on the beat, with nine transitions. Video clips play in between, without their own sound, and the first 15 seconds of each are kept. Any photo can carry its own words, kept clear of the subject unless you drag them somewhere else. Sets of ten or more open on rolling film, and some of the photos share a pile of prints, strips of film or a wall so they all get seen. Photos are resized and stripped of location data before they are kept.
+
+Character reels take pictures of one character (one is enough, up to 40), a song and its lyrics. The background is cut away in the browser, and each line picks a picture, a place and the weather from what it says, in English, Hindi or Hinglish. The character blinks, breathes, moves on the beat and mouths the words. Any scene can be changed by hand. Lyrics with times in them (LRC) are used as they are; otherwise lines are spread over the beat and can be tapped in. The song stays in your browser.
+
+Photo and character reels can be any length from 15 seconds to 1 minute, and use the same length of the song.
 
 Both kinds of reel can use:
 
@@ -39,6 +43,10 @@ The editor fits phone screens, but `npm run dev` only answers this computer.
 | `lib/table.ts` | The pile, film strips and wall for big sets |
 | `lib/themes.ts` | The themes: cards, frames, fonts and transitions |
 | `lib/match.ts` | How alike two photos must be for a match cut, and how they are lined up |
+| `lib/cast.ts` | Character reels: which picture, place and weather each line gets, and when |
+| `lib/feeling.ts` | What the words of a line mean, in English and Hindi |
+| `lib/cutout.ts`, `lib/puppet.ts` | Cutting a character out, finding the face, and making it move |
+| `lib/places.ts`, `lib/theatre.ts` | The fourteen places and weather, and the camera, words, opening and ending |
 | `lib/lyrics.ts` | Where lyric lines go and how long they stay |
 | `lib/clip.ts` | How video clips are read, and their longest length |
 | `lib/render.ts` | Colour looks, effects, text style and motion |
