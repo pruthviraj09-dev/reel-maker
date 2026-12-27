@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { frameAt, type Plan } from "@/lib/director";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { frameAt, type Plan, type Text } from "@/lib/director";
 import { CUTS, SITE_NAMES, wordsFor, type CutId, type Words } from "@/lib/hooks";
 import { mix } from "@/lib/mix";
 import { mostParts, series, split, wantedParts, wordsForPart } from "@/lib/parts";
@@ -12,11 +12,15 @@ import { backdrop, loadFonts, PLAIN, type Letterings } from "@/lib/lettering";
 import { lineTimes, NO_LYRICS, SINGING, withLyrics, type Lyrics, type Singing } from "@/lib/lyrics";
 import { shapeOf, type Shape } from "@/lib/match";
 import { THEME, THEMES, type ThemeId } from "@/lib/themes";
+import { assemble, best, insert, leadOf, lengthOf, pull, settle, startsOf, toEdited, toSource, whole, type Piece } from "@/lib/cuts";
+import { PHOTO_IDEAS, SITE_IDEAS } from "@/lib/ideas";
+import { IdeaList } from "./Ideas";
 import { LyricsPanel } from "./Lyrics";
+import { PiecePanel, Timeline } from "./Timeline";
 import { TextStyle } from "./TextStyle";
 import { Tray } from "./Tray";
 import { GENTLE, LIGHT, MOTION, NO_MARK, type PageMark, type Slider, type Tune } from "@/lib/tune";
-import { builtIn, ENERGY_RATE, readSong, type Song } from "@/lib/song";
+import { builtIn, ENERGY_RATE, paced, readSong, type Song } from "@/lib/song";
 import { frameUrl, smallUrl, thumbUrl, SITE_TYPES, type Film, type PhotoType, type SiteType } from "@/lib/types";
 
 type Edits = { theme: ThemeId; loop: boolean; lyrics: Lyrics; about: PhotoType; photo: PhotoEdit; cut: CutId; type: SiteType; vibe: VibeId; effects: boolean; starts: boolean; ends: boolean; text: Letterings; tune: Tune; parts: number; words: Record<string, Partial<Words>>; moved: Record<string, Record<number, number>> };
@@ -24,6 +28,10 @@ const holds = (s: Slide, place: number | null) => place !== null && (s.place ===
 const clock = (s: number) => `${Math.floor(Math.max(s, 0) / 60)}:${(Math.max(s, 0) % 60).toFixed(1).padStart(4, "0")}`;
 const FRESH: Letterings = { opening: PLAIN, ending: PLAIN, lyrics: PLAIN, captions: PLAIN };
 const FIELDS: [keyof Words, string][] = [["first", "First line"], ["second", "Second line"], ["ending", "Last line"], ["link", "Link"]];
+
+/** Small frames side by side, like a strip of film. */
+const Tiles = memo(({ id, at }: { id: string; at: string }) => <span className="tiles" aria-hidden="true">{at.split(",").map((n, i) => <img key={i} src={thumbUrl(id, +n)} alt="" decoding="async" draggable={false} />)}</span>);
+Tiles.displayName = "Tiles";
 
 export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }) {
   const shots = film.photos;
@@ -37,8 +45,13 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   const [mark, setMark] = useState<PageMark>(() => { try { return { ...NO_MARK, ...JSON.parse(localStorage.getItem("dropcut:page") ?? "{}") }; } catch { return NO_MARK; } }), [guide, setGuide] = useState(false), [tab, setTab] = useState<"scenes" | "words" | "song" | "save">("scenes");
   useEffect(() => { try { localStorage.setItem("dropcut:page", JSON.stringify(mark)); } catch { /* storage is full or off */ } }, [mark]);
 
-  const [song, setSong] = useState<Song | null>(null), [error, setError] = useState(""), [reading, setReading] = useState(true), [pick, setPick] = useState<number | null>(null);
-  useEffect(() => { builtIn().then(setSong, (e) => setError(e.message)).finally(() => setReading(false)); }, []);
+  // The songs as they were given, and once they have been cut, the pieces of them that play one after another. `start` is where in those pieces the reel begins.
+  type Cut = { pieces: Piece[]; start: number };
+  const [songs, setSongs] = useState<Song[]>([]), [cutting, setCutting] = useState<Cut | null>(null), [past, setPast] = useState<{ cut: Cut | null; songs: Song[]; times: number[]; drops: Record<number, number> }[]>([]), [held, setHeld] = useState<number | null>(null), [onBeat, setOnBeat] = useState(true), base = songs[0] ?? null;
+  const song = useMemo(() => (songs.length && cutting ? assemble(songs, cutting.pieces, cutting.start) : songs[0] ?? null), [songs, cutting]);
+  const load = (x: Song) => { setSongs([x]); setCutting(null); setPast([]); setHeld(null); };
+  const [error, setError] = useState(""), [reading, setReading] = useState(true), [pick, setPick] = useState<number | null>(null);
+  useEffect(() => { builtIn().then(load, (e) => setError(e.message)).finally(() => setReading(false)); }, []);
   // ---------- one reel, or several ----------
   const wanted = wantedParts(film.frames, ed.cut, tune.speed), of = Math.min(ed.parts || wanted, mostParts(film.frames)), [chosen, setPart] = useState(0), part = Math.min(chosen, of - 1), [drops, setDrops] = useState<Record<number, number>>({});
   const parts = useMemo(() => split(film, of), [film, of]), slotOf = (i: number) => (shots ? `${ed.about}:${ed.cut}` : of > 1 ? `${ed.type}:${ed.cut}:${i + 1}/${of}` : `${ed.type}:${ed.cut}`), slot = slotOf(part);
@@ -56,13 +69,16 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   const plans: Plan[] = useMemo(() => {
     if (!song || (shots && !shots.length)) return []; const extra = { theme: ed.theme, loop: ed.loop };
     if (shots) {
-      const p = directPhotos(film, ed.about, song, ed.cut, spoken(0), ed.photo, tune.hand, { ...extra, shapes: shapes ?? undefined });
+      const p = settle(directPhotos(film, ed.about, song, ed.cut, spoken(0), ed.photo, tune.hand, { ...extra, shapes: shapes ?? undefined }), song);
       // Lyrics keep off the subject too, and out of the way of any words on the photo itself.
       return [withLyrics(p, ed.lyrics, song, (t) => { const own = p.texts.find((x) => x.role === "caption" && t >= x.start - .3 && t < x.end + .3), { now } = slidesAt(p, t); return own ? (own.y > .47 ? .25 : .7) : now.group ? .46 : clearSpot(film, now, shapes?.[now.photo]); })];
     }
     return series({ ...film, type: ed.type }, song, ed.cut, parts, { speed: tune.speed, linger: tune.linger, hand: tune.hand }, spoken, (i) => ed.moved[slotOf(i)] ?? {}, drops, extra).map((p) => withLyrics(p, ed.lyrics, song));
   }, [film, shapes, ed.theme, ed.loop, ed.lyrics, ed.about, ed.photo, mark.name, song, ed.type, ed.cut, ed.words, ed.starts, ed.ends, ed.moved, parts, drops, tune.speed, tune.linger, tune.hand]);
-  const plan: Plan | null = plans[part] ?? null, dropAt = plan ? plan.songStart + plan.drop : 0;
+  const plan: Plan | null = plans[part] ?? null;
+  // Before the first cut there is one piece, running from where the first reel begins to the end of the song.
+  const lead = plans[0]?.songStart ?? 0, early = Math.min(lead, 0), pieces: Piece[] = useMemo(() => cutting?.pieces ?? (base ? [{ ...whole(base)[0], from: Math.max(lead, 0) }] : []), [cutting, base, lead]), origin = plan ? plan.songStart - (cutting ? 0 : Math.max(lead, 0)) : 0;
+  const dropAt = plan ? plan.songStart + plan.drop : 0;
   const open = (i: number) => { setPart(i); setPick(null); pause(); touched.current = false; };
 
   // ---------- playing ----------
@@ -97,6 +113,8 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
       // Groups need many pictures at once, so fetch those early.
       if (plan.slides && frames.waiting < 4) { const n = plan.slides.filter((s) => s.group).flatMap((s) => picturesFor(plan, s, 0)).find((n) => !frames.get(n) && !lost.has(n)); if (n !== undefined) frames.want(n).catch(() => lost.add(n)); }
       const need = framesFor(plan, t, 3, style.tune.blur), have = need.every((n) => frames.get(n)), sign = `${t}|${JSON.stringify(style)}|${have}`;
+      // After a jump, keep the last picture up until the new one has loaded.
+      if (!shots && last && need.length && !need.some((n) => frames.near(n))) return;
       if (sign === last && last && lastPlan === plan) return; last = sign; lastPlan = plan; r.draw(plan, style, t, (n) => (shots ? frames.get(n) ?? (n >= film.frames * 2 ? frames.near(n) : null) : frames.near(n)), 3);
     }; let lastPlan: unknown = null; tick();
     return () => { cancelAnimationFrame(id); frames.close(); r.dispose(); quiet(); playingRef.current = false; };
@@ -106,21 +124,51 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   useEffect(() => { const f = (e: KeyboardEvent) => { if (e.code === "Space" && !(e.target as HTMLElement).closest("input,button,select,summary,a")) { e.preventDefault(); toggle.current(); } }; addEventListener("keydown", f); return () => removeEventListener("keydown", f); }, []);
 
   // ---------- moving words by dragging them on the preview ----------
-  const photo = shots && pick !== null ? (ed.photo.order ?? shots.map((_, i) => i))[pick] : undefined, one: One | undefined = photo !== undefined ? ed.photo.each[photo] : undefined, held = useRef<{ x: number; y: number; atX: number; atY: number; moved: boolean } | null>(null);
+  const photo = shots && pick !== null ? (ed.photo.order ?? shots.map((_, i) => i))[pick] : undefined, one: One | undefined = photo !== undefined ? ed.photo.each[photo] : undefined, drag = useRef<{ x: number; y: number; atX: number; atY: number; moved: boolean } | null>(null);
   const spoke = plan?.texts.find((x) => x.role === "caption" && x.text === one?.say?.trim() && shown >= x.start - .05 && shown <= x.end);
   // While somebody types, the preview waits at the moment when all of their words are up.
   const typed = photo !== undefined ? plan?.texts.find((x) => x.role === "caption" && x.text === one?.say?.trim()) : undefined, ready = typed ? Math.max(typed.end - .16, typed.start) : null;
   useEffect(() => { if (ready !== null && !playingRef.current) seek(ready); }, [ready, photo]);
   const grip = {
-    onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => { held.current = { x: e.clientX, y: e.clientY, atX: spoke?.x ?? .5, atY: spoke?.y ?? .5, moved: false }; if (spoke) e.currentTarget.setPointerCapture(e.pointerId); },
-    onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => { const h = held.current; if (!h || !spoke || photo === undefined) return; const b = e.currentTarget.getBoundingClientRect(), dx = (e.clientX - h.x) / b.width, dy = (e.clientY - h.y) / b.height; if (!h.moved && Math.hypot(dx, dy) < .015) return; h.moved = true; if (playing) pause(); adjust({ each: { ...ed.photo.each, [photo]: { ...one, sayX: Math.min(Math.max(h.atX + dx, .1), .9), sayY: Math.min(Math.max(h.atY + dy, .16), .8) } } }); },
-    onPointerCancel: () => { held.current = null; },
-    onClick: () => { const moved = held.current?.moved; held.current = null; if (!moved) toggle.current(); },
+    onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => { drag.current = { x: e.clientX, y: e.clientY, atX: spoke?.x ?? .5, atY: spoke?.y ?? .5, moved: false }; if (spoke) e.currentTarget.setPointerCapture(e.pointerId); },
+    onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => { const h = drag.current; if (!h || !spoke || photo === undefined) return; const b = e.currentTarget.getBoundingClientRect(), dx = (e.clientX - h.x) / b.width, dy = (e.clientY - h.y) / b.height; if (!h.moved && Math.hypot(dx, dy) < .015) return; h.moved = true; if (playing) pause(); adjust({ each: { ...ed.photo.each, [photo]: { ...one, sayX: Math.min(Math.max(h.atX + dx, .1), .9), sayY: Math.min(Math.max(h.atY + dy, .16), .8) } } }); },
+    onPointerCancel: () => { drag.current = null; },
+    onClick: () => { const moved = drag.current?.moved; drag.current = null; if (!moved) toggle.current(); },
   };
 
   // ---------- song and saving ----------
-  async function choose(file?: File) { if (!file) return; setReading(true); setError(""); try { setSong(await readSong(file)); setDrops({}); } catch (e) { setError((e as Error).message); } setReading(false); }
-  const setDrop = (t: number) => { if (!song) return; const step = 30 / song.bpm, drop = song.firstBeat + Math.max(Math.round((t - song.firstBeat) / step), 0) * step; if (part) setDrops({ ...drops, [part]: drop }); else setSong({ ...song, drop }); };
+  async function choose(file?: File) { if (!file) return; setReading(true); setError(""); try { load(await readSong(file)); setDrops({}); change({ lyrics: { ...ed.lyrics, times: [] } }); } catch (e) { setError((e as Error).message); } setReading(false); }
+  const setDrop = (t: number) => { if (!song) return; const step = 30 / song.bpm, drop = song.firstBeat + Math.max(Math.round((t - song.firstBeat) / step), 0) * step; if (part) setDrops({ ...drops, [part]: drop }); else if (cutting) setCutting({ ...cutting, start: drop - plan!.drop }); else setSongs([{ ...song, drop }]); };
+  /** Changes the pieces and takes everything that was timed to the song along with them. */
+  function recut(next: Piece[], list = songs) {
+    if (!base || (list === songs && JSON.stringify(next) === JSON.stringify(pieces))) return; const old = cutting?.pieces ?? whole(base), end = lengthOf(next), follow = (t: number) => { const a = toSource(old, t); return toEdited(next, { ...a, at: a.at * list[a.song].buffer.duration / songs[a.song].buffer.duration }) ?? Math.min(t, end); };
+    setSongs(list);
+    setPast((p) => [...p.slice(-40), { cut: cutting, songs, times: ed.lyrics.times, drops }]); setCutting({ pieces: next, start: cutting?.start ?? early }); setDrops(Object.fromEntries(Object.entries(drops).map(([k, t]) => [k, follow(t)]))); if (ed.lyrics.times.length) change({ lyrics: { ...ed.lyrics, times: ed.lyrics.times.map(follow) } });
+  }
+  /** Reads more songs and puts each one on the timeline, at the playhead or in place of the piece being edited. */
+  async function addSongs(files: File[], swap: Piece | null = null) {
+    if (!files.length || !base) return; setReading(true); setError(""); const got: Song[] = [], failed: string[] = [];
+    for (const f of files) try { const s = await readSong(f), by = pull(s, leadOf(latest.current.pieces, latest.current.songs)); got.push(Math.abs(by - 1) > .002 && Math.abs(by - 1) <= .04 ? await paced(s, by) : s); } catch (e) { failed.push(files.length > 1 ? `${f.name}: ${(e as Error).message}` : (e as Error).message); }
+    setReading(false); setError(failed.join(" ")); if (got.length) latest.current.place(got, swap?.id ?? null);
+  }
+  const latest = useRef({ pieces, songs, place: (_: Song[], __: number | null) => {} });
+  latest.current = { pieces, songs, place: (got, swap) => {
+    const list = [...songs], lead = leadOf(pieces, songs); let next = pieces, t = Math.max(shown + origin, 0), id = 0;
+    for (const s of got) {
+      let i = list.findIndex((x) => x.name === s.name && Math.abs((x.own ?? x).buffer.duration - (s.own ?? s).buffer.duration) < .01); if (i < 0) i = list.push(s) - 1; const old = next.find((x) => x.id === swap);
+      if (old) { id = old.id; next = next.map((x) => (x === old ? { ...old, ...best(list, i, lead, old.to - old.from) } : x)); }
+      // The piece just put in always has the highest number.
+      else { next = insert(next, t, best(list, i, lead), list, onBeat); id = Math.max(...next.map((x) => x.id)); const k = next.findIndex((x) => x.id === id); t = startsOf(next)[k] + next[k].to - next[k].from; }
+    }
+    recut(next, list); hold(id);
+  } };
+  /** Switches a song between its own speed and the leading song's beat. Its pieces keep the same music. */
+  async function match(which: number, on: boolean) {
+    const s = songs[which], lead = leadOf(pieces, songs), to = on ? await paced(s, pull(s, lead)) : s.own; if (!to) return; const k = to.buffer.duration / s.buffer.duration, beat = 60 / lead.bpm;
+    recut(pieces.map((x) => { if (x.song !== which) return x; const from = x.from * k, n = x.to * k - from; return { ...x, from, to: Math.min(from + (onBeat ? Math.max(Math.round(n / beat), 1) * beat : n), to.buffer.duration) }; }), songs.map((x, i) => (i === which ? to : x)));
+  }
+  const undoCut = () => { const last = past.at(-1); if (!last) return; setPast(past.slice(0, -1)); setCutting(last.cut); setSongs(last.songs); setDrops(last.drops); change({ lyrics: { ...ed.lyrics, times: last.times } }); if (last.cut && !last.cut.pieces.some((x) => x.id === held)) setHeld(null); };
+  const hold = (id: number | null) => { setHeld(id); if (id !== null) setPick(null); };
   type Saved = { url: string; path: string; name: string; start: number | null };
   const [saving, setSaving] = useState<number | null>(null), cancel = useRef(false), [saved, setSaved] = useState<Saved[]>([]);
   async function save(withSong: boolean, which: number[]) {
@@ -130,7 +178,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
         const plan = plans[i], sound = withSong || ed.effects ? await mix(plan, withSong ? song : null, ed.effects) : null;
         const blob = await makeVideo({ film, plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots }, audio: sound, progress: (x) => setSaving((done + x) / which.length), stopped: () => cancel.current }); if (!blob) break;
         const url = `/api/films/${film.id}/reels/${ed.theme === "plain" ? ed.cut : ed.theme}-${ed.vibe}${ed.loop ? "-loop" : ""}${shots ? `-${Math.round(plan.duration)}s` : ""}${of > 1 ? `-part${i + 1}of${of}` : ""}${withSong ? "" : "-no-song"}.mp4`, r = await fetch(url, { method: "PUT", body: blob }), d = await r.json(); if (!r.ok) throw new Error(d.error);
-        setSaved((s) => [...s, { url, path: d.path, name: of > 1 ? `Part ${i + 1}` : "the reel", start: withSong ? null : plan.songStart }]);
+        setSaved((s) => [...s, { url, path: d.path, name: of > 1 ? `Part ${i + 1}` : "the reel", start: withSong || cutting ? null : plan.songStart }]);
       }
     } catch (e) { setError((e as Error).message); }
     setSaving(null);
@@ -139,6 +187,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
 
   const stop = pick !== null && plan ? plan.stops[pick] ?? null : null, now = plan ? frameAt(plan, shown) : null, peaks = song ? song.energy : [];
   const move = (v: number) => pick !== null && change({ moved: { ...ed.moved, [slot]: { ...ed.moved[slot], [pick]: v } } });
+  const say = (x: Partial<Words>) => change({ words: { ...ed.words, [slot]: { ...ed.words[slot], ...x } } }), ideas = shots ? PHOTO_IDEAS[ed.about] : SITE_IDEAS[ed.type];
   const fields = (a: number, b: number) => FIELDS.slice(a, b).map(([k, name]) => <label key={k}>{shots && k === "link" ? "Your page" : name}<input value={ed.words[slot]?.[k] ?? ""} placeholder={auto[k] || (k === "link" ? "@yourpage" : "")} maxLength={70} onChange={(e) => change({ words: { ...ed.words, [slot]: { ...ed.words[slot], [k]: e.target.value } } })} /></label>);
   const sheet = 20, adjust = (x: Partial<PhotoEdit>) => setEd((e) => ({ ...e, photo: { ...e.photo, ...x } })), cells = plan?.slides?.filter((s) => s.place >= 0);
   const knob = (k: "drift" | "length", name: string) => <label className="slide"><span>{name}<b>{Math.round(ed.photo[k] * 100)}</b></span><input type="range" min={0} max={1} step={.01} value={ed.photo[k]} onDoubleClick={() => adjust({ [k]: AS_SHOT[k] })} onChange={(e) => adjust({ [k]: +e.target.value })} /></label>;
@@ -146,8 +195,14 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   const sliders = (list: Slider[]) => list.map((s) => <label key={s[0]} className="slide"><span>{s[1]}<b>{readout(s, tune[s[0]])}</b></span><input type="range" min={s[2]} max={s[3]} step={.01} value={tune[s[0]]} onDoubleClick={() => set({ [s[0]]: GENTLE[s[0]] })} onChange={(e) => set({ [s[0]]: +e.target.value })} /></label>);
 
   // On a phone the preview stays put and these switch what is under it. Wider screens show everything at once.
-  const goTo = (i: number | null) => { setPick(i); const s = plan?.stops[i ?? pick ?? 0]; if (s) { if (playing) pause(); seek((s.start + s.end) / 2); } }, scenes = plan?.stops.length ?? 0;
-  const TABS = [["scenes", shots ? "Photos" : "Scenes"], ["words", "Words"], ["song", "Song and look"], ["save", "Save"]] as const;
+  const goTo = (i: number | null) => { setHeld(null); setPick(i); const s = plan?.stops[i ?? pick ?? 0]; if (s) { if (playing) pause(); seek((s.start + s.end) / 2); } }, scenes = plan?.stops.length ?? 0;
+  // Tapping words on the timeline goes to where they are edited.
+  const onText = useRef((_: Text) => {}), pickText = useCallback((x: Text) => onText.current(x), []);
+  onText.current = (x) => {
+    if (playing) pause(); seek(Math.min(x.start + Math.min(.6, (x.end - x.start) * .7), plan!.duration - .05)); setHeld(null);
+    if (x.role === "caption" && shots) { const n = Object.entries(ed.photo.each).find(([, o]) => o.say?.trim() === x.text)?.[0], i = (ed.photo.order ?? shots.map((_, i) => i)).indexOf(Number(n)); if (i >= 0) setPick(i); show("scenes"); } else show(x.role === "lyric" ? "song" : "words");
+  };
+  const TABS = [["scenes", "Timeline"], ["words", "Words"], ["song", "Song and look"], ["save", "Save"]] as const;
   const head = useRef<HTMLElement>(null), show = (t: typeof tab) => { setTab(t); if (matchMedia("(max-width:900px)").matches) scrollTo(0, Math.min(scrollY, (head.current?.offsetTop ?? 0) + (head.current?.offsetHeight ?? 0))); };
   return (
     <main className="edit" data-tab={tab}>
@@ -163,13 +218,13 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
           : <label>Site is about<select value={ed.type} onChange={(e) => { change({ type: e.target.value as SiteType }); open(0); }}>{SITE_TYPES.map((t) => <option key={t} value={t}>{SITE_NAMES[t]}</option>)}</select></label>}
           {mostParts(film.frames) > 1 && <label>Number of reels<select value={ed.parts} onChange={(e) => { change({ parts: +e.target.value }); open(0); }}><option value={0}>Automatic ({wanted})</option>{Array.from({ length: mostParts(film.frames) }, (_, i) => <option key={i} value={i + 1}>{i ? `${i + 1} parts` : "1 reel"}{i + 1 < wanted ? ", faster" : ""}</option>)}</select></label>}
           <label className="check switch"><input type="checkbox" checked={ed.starts} onChange={(e) => { change({ starts: e.target.checked }); touched.current = false; }} />Opening</label>
-          {ed.starts ? <>{fields(0, 2)}<details><summary>Style the opening</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.opening} change={(x) => change({ text: { ...ed.text, opening: { ...ed.text.opening, ...x } } })} /></details></> : <p className="hint">No opening. The reel starts straight on {shots ? "the first photo" : "the site"}.</p>}
+          {ed.starts ? <>{fields(0, 2)}<IdeaList name="Ideas for the opening" lines={ideas.openings} chosen={`${words.first}|${words.second}`} pick={([first, second]) => { say({ first, second }); if (playing) pause(); if (plan && plan.drop > .3) seek(plan.drop * .42); }} /><details><summary>Style the opening</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.opening} change={(x) => change({ text: { ...ed.text, opening: { ...ed.text.opening, ...x } } })} /></details></> : <p className="hint">No opening. The reel starts straight on {shots ? "the first photo" : "the site"}.</p>}
           {shots && Object.values(ed.photo.each).some((o) => o.say) && <details id="photo-words"><summary>Style the words on photos</summary>
             <label className="pickone">How they appear<select value={ed.photo.how} onChange={(e) => adjust({ how: e.target.value as Singing })}>{SINGING.map(([id, name]) => <option key={id} value={id}>{id === "fill" ? "Fill in word by word" : name}</option>)}</select></label>
             {photo !== undefined && one?.say && <label className="check"><input type="checkbox" checked={!!one.look} onChange={(e) => adjust({ each: { ...ed.photo.each, [photo]: { ...one, look: e.target.checked ? ed.text.captions : undefined } } })} />Style only the photo I picked</label>}
             <TextStyle back={null} value={one?.look ?? ed.text.captions} change={(x) => (one?.look && photo !== undefined ? adjust({ each: { ...ed.photo.each, [photo]: { ...one, look: { ...one.look, ...x } } } }) : change({ text: { ...ed.text, captions: { ...ed.text.captions, ...x } } }))} /></details>}
           <label className="check switch"><input type="checkbox" checked={ed.ends} onChange={(e) => change({ ends: e.target.checked })} />Ending</label>
-          {ed.ends ? <>{fields(2, 4)}<details><summary>Style the ending</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.ending} change={(x) => change({ text: { ...ed.text, ending: { ...ed.text.ending, ...x } } })} /></details></> : <p className="hint">No ending. The reel finishes on the last {shots ? "photo" : "scene"}.</p>}
+          {ed.ends ? <>{fields(2, 4)}<IdeaList name="Ideas for the ending" lines={ideas.endings.map((x) => [x])} chosen={words.ending} pick={([ending]) => { say({ ending }); if (playing) pause(); if (plan) seek(Math.min(plan.endingAt + 1.2, plan.duration - .15)); }} /><details><summary>Style the ending</summary><TextStyle back={backdrop(PLAIN, ed.type, ed.cut)} value={ed.text.ending} change={(x) => change({ text: { ...ed.text, ending: { ...ed.text.ending, ...x } } })} /></details></> : <p className="hint">No ending. The reel finishes on the last {shots ? "photo" : "scene"}.</p>}
           <label className="check loop"><input type="checkbox" checked={ed.loop} onChange={(e) => change({ loop: e.target.checked })} />Loop with no visible join</label>
           {ed.loop && <p className="hint">The last scene carries on under your first words, and the song stays on the beat.</p>}
         </div>
@@ -187,9 +242,10 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
         <div className="song">
           <h2>Song</h2>
           <p className="track">{reading ? "Listening for the beat" : song?.name}{song && !reading && <span>{Math.round(song.bpm)} BPM</span>}</p>
-          {song && <div className="wave"><svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={`M0 100${peaks.map((p, i) => `L${i} ${100 - p * 92}`).join("")}L${peaks.length} 100Z`} /></svg><i style={{ left: `${dropAt * ENERGY_RATE / peaks.length * 100}%` }} /><input type="range" min={0} max={song.buffer.duration} step={.1} value={dropAt} onChange={(e) => setDrop(+e.target.value)} aria-label="Where the song drops" aria-valuetext={clock(dropAt)} /></div>}
+          {song && <div className="wave"><svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={`M0 100${peaks.map((p, i) => `L${i} ${100 - p * 92}`).join("")}L${peaks.length} 100Z`} /></svg>{cutting && startsOf(pieces).slice(1).map((t) => <u key={t} style={{ left: `${t / song.buffer.duration * 100}%` }} />)}<i style={{ left: `${dropAt * ENERGY_RATE / peaks.length * 100}%` }} /><input type="range" min={0} max={song.buffer.duration} step={.1} value={dropAt} onChange={(e) => setDrop(+e.target.value)} aria-label="Where the song drops" aria-valuetext={clock(dropAt)} /></div>}
           {song && <p className="hint">{of > 1 ? `Part ${part + 1}` : shots ? "The first photo" : "The world"} opens at {clock(dropAt)}. Drag the red line to move it.</p>}
-          <label className="plain file">Use your own song<input type="file" accept="audio/*" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></label>
+          <label className="plain file">Use your own song<input type="file" accept="audio/*,video/*,.mov,.mkv" title="A song, or a video to take the sound from" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></label>
+          {plan && song && <button className="plain" onClick={() => { hold(toSource(pieces, Math.max(shown + origin, 0)).id); show("scenes"); }}>Cut or trim the song</button>}
           <label className="check"><input type="checkbox" checked={ed.effects} onChange={(e) => change({ effects: e.target.checked })} />Add hits and whooshes</label>
         </div>
         <fieldset className="vibes"><legend>Look</legend>{VIBES.map((v) => <label key={v.id} title={v.about}><input type="radio" name="vibe" checked={ed.vibe === v.id} onChange={() => change({ vibe: v.id })} /><span>{shots && v.id === "clean" ? "Untouched" : v.name}</span></label>)}</fieldset>
@@ -215,20 +271,18 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
       </section>
 
       {plan && <section className="bench" aria-label="Timeline">
-        <div className="reel">
-          <div className="lane">
-            {plan.drop > 0 && <div className="black" style={{ flexGrow: plan.drop }}><span>{words.first} {words.second}</span></div>}
-            {cells ? cells.map((s, i) => <button key={i} className={holds(s, pick) ? "cell picked" : "cell"} style={{ flexGrow: Math.min(s.end, plan.endingAt) - Math.max(s.start, plan.drop), backgroundImage: `url("${thumbUrl(film.id, s.group ? s.group.photos[0] : s.photo)}")` }} aria-label={s.group ? `${s.group.photos.length} photos together, ${clock(s.start)}` : `Photo ${s.place + 1}, ${clock(s.start)}`} aria-pressed={holds(s, pick)} onClick={() => { setPick(s.place); if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); }}>{s.group && <span>{s.group.photos.length} photos</span>}</button>)
+        {base && song && <Timeline plan={plan} origin={origin} songs={songs} addSongs={addSongs} reading={reading} pieces={pieces} edit={recut} undo={past.length ? undoCut : null} onBeat={onBeat} setOnBeat={setOnBeat} held={held} hold={hold} shown={shown} playing={playing} seek={seek} topic={shots ? ed.about : ed.type} pickText={pickText}
+          scenes={<>
+            {plan.drop > 0 && <div className="black" style={{ flexGrow: plan.drop }}><span>{ed.starts && `${words.first} ${words.second}`}</span></div>}
+            {cells ? cells.map((s, i) => <button key={i} className={`cell${holds(s, pick) ? " picked" : ""}${i && s.change !== "cut" ? " via" : ""}`} style={{ flexGrow: Math.min(s.end, plan.endingAt) - Math.max(s.start, plan.drop), backgroundImage: `url("${thumbUrl(film.id, s.group ? s.group.photos[0] : s.photo)}")` }} aria-label={s.group ? `${s.group.photos.length} photos together, ${clock(s.start)}` : `Photo ${s.place + 1}, ${clock(s.start)}`} aria-pressed={holds(s, pick)} onClick={() => { setHeld(null); setPick(s.place); if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); }}>{s.group && <span>{s.group.photos.length} photos</span>}</button>)
             : (plan.stops.length ? plan.stops : Array.from({ length: 10 }, (_, i) => { const n = (plan.endingAt - plan.drop) / 10, start = plan.drop + i * n; return { start, end: start + n }; })).map((s, i, all) => {
-              const until = all[i + 1]?.start ?? plan.endingAt, at = Math.round(frameAt(plan, (s.start + s.end) / 2)?.frame ?? 0), style = { flexGrow: until - s.start, backgroundImage: `url("${thumbUrl(film.id, at)}")` };
-              return plan.stops.length ? <button key={i} className={pick === i ? "cell picked" : "cell"} style={style} aria-label={`Scene ${i + 1}`} aria-pressed={pick === i} onClick={() => goTo(pick === i ? null : i)} /> : <div key={i} className="cell" style={style} />;
+              const until = all[i + 1]?.start ?? plan.endingAt, many = Math.max(1, Math.round((until - s.start) / 1.1)), strip = <Tiles id={film.id} at={Array.from({ length: many }, (_, k) => Math.round(frameAt(plan, s.start + (until - s.start) * (k + .5) / many)?.frame ?? 0)).join(",")} />, style = { flexGrow: until - s.start };
+              return plan.stops.length ? <button key={i} className={pick === i ? "cell picked" : "cell"} style={style} aria-label={`Scene ${i + 1}`} aria-pressed={pick === i} onClick={() => goTo(pick === i ? null : i)}>{strip}</button> : <div key={i} className="cell" style={style}>{strip}</div>;
             })}
             <div className="black" style={{ flexGrow: plan.duration - plan.endingAt }}><span>{ed.ends && words.ending}</span></div>
-          </div>
-          <i className="line" style={{ left: `calc(6.5px + (100% - 13px) * ${Math.min(shown / plan.duration, 1)})` }} />
-          <input className="head" type="range" min={0} max={plan.duration} step={1 / 30} value={shown} onChange={(e) => seek(+e.target.value)} aria-label="Playhead" aria-valuetext={clock(shown)} />
-        </div>
-        {shots ? <Tray style={() => { setTab("words"); setTimeout(() => { const d = document.getElementById("photo-words") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary")?.focus({ preventScroll: true }); } }); }} film={film} edit={ed.photo} change={adjust} pick={pick} setPick={(i) => { setPick(i); const s = i !== null && cells?.find((s) => holds(s, i)); if (s) { if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); } }} grown={grown} shapes={shapes} grouped={!!cells?.find((s) => holds(s, pick))?.group} left={(plan as Plan & { left?: number }).left ?? 0} say={setError} /> : <>
+          </>} />}
+        {base && pieces.some((x) => x.id === held) ? <PiecePanel key={held} piece={pieces.find((x) => x.id === held)!} pieces={pieces} songs={songs} reading={reading} swap={(f) => void addSongs(f, pieces.find((x) => x.id === held))} match={(on) => void match(pieces.find((x) => x.id === held)!.song, on)} onBeat={onBeat} index={pieces.findIndex((x) => x.id === held)} of={pieces.length} done={() => setHeld(null)} change={(x) => recut(pieces.map((q) => (q.id === x.id ? x : q)))} listen={() => { const i = pieces.findIndex((x) => x.id === held); seek(Math.min(Math.max(startsOf(pieces)[i] - origin - .8, 0), plan.duration - 1)); if (!playing) void play(); }} />
+        : <>        {shots ? <Tray style={() => { setTab("words"); setTimeout(() => { const d = document.getElementById("photo-words") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary")?.focus({ preventScroll: true }); } }); }} film={film} edit={ed.photo} change={adjust} pick={pick} setPick={(i) => { setHeld(null); setPick(i); const s = i !== null && cells?.find((s) => holds(s, i)); if (s) { if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); } }} grown={grown} shapes={shapes} grouped={!!cells?.find((s) => holds(s, pick))?.group} left={(plan as Plan & { left?: number }).left ?? 0} say={setError} /> : <>
         <div className="sheet">
           {Array.from({ length: sheet }, (_, i) => <img key={i} src={thumbUrl(film.id, Math.round(i / (sheet - 1) * (film.frames - 1)))} alt="" decoding="async" />)}
           {of > 1 && <><i className="off" style={{ left: 0, width: `${parts[part].from / film.frames * 100}%` }} /><i className="off" style={{ right: 0, width: `${(1 - (parts[part].to + 1) / film.frames) * 100}%` }} /></>}
@@ -237,7 +291,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
           {stop && <input type="range" min={0} max={film.frames - 1} step={3} value={(stop.from + stop.to) / 2} onChange={(e) => move(+e.target.value - (stop.to - stop.from) / 2)} aria-label={`Where scene ${pick! + 1} slows down`} />}
         </div>
         {scenes > 1 && <div className="step"><button className="plain" disabled={pick === 0} onClick={() => goTo(pick === null ? 0 : pick - 1)}>Previous scene</button><button className="plain" disabled={pick === scenes - 1} onClick={() => goTo(pick === null ? 0 : pick + 1)}>Next scene</button></div>}
-        <p className="hint">{stop ? "Drag along the film to slow down somewhere else." : plan.stops.length ? "The scroll never cuts. Pick a scene to change where it slows down." : "This cut scrolls at an even pace."}</p></>}
+        <p className="hint">{stop ? "Drag along the film to slow down somewhere else." : plan.stops.length ? "The scroll never cuts. Pick a scene to change where it slows down." : "This cut scrolls at an even pace."}</p></>}</>}
       </section>}
     </main>
   );

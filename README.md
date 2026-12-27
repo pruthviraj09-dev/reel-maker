@@ -9,6 +9,8 @@ Needs Google Chrome installed. Films and saved reels are kept in `library/`.
 
 It films the whole page top to bottom, one fully drawn frame at a time, then offers four cuts: three short ones with different hooks, and a longer one. After the hook, every cut is one unbroken scroll from top to bottom.
 
+Sites that start with a "tap to enter" screen are opened first: it presses the button that looks like the way in, or taps the screen, and checks that the page behind it shows. If it can't get in, it stops and says so. "Click this first" under Filming options names a button yourself. The longest take is 5 minutes.
+
 A reel runs up to 59 seconds with its opening and ending. A site that needs longer is split into parts at its own scene changes, so no reel has to rush. Each part has its own opening and ending, and the song carries on between them.
 
 Photo reels are 15 seconds unless you choose otherwise. Photos change on the beat, with nine transitions. Video clips play in between, without their own sound, and the first 15 seconds of each are kept. Any photo can carry its own words, kept clear of the subject unless you drag them somewhere else. Sets of ten or more open on rolling film, and some of the photos share a pile of prints, strips of film or a wall so they all get seen. Photos are resized and stripped of location data before they are kept.
@@ -17,6 +19,10 @@ Both kinds of reel can use:
 
 - **Themes**: 90s camcorder, concert ticket, scrapbook or album booklet, each with its own opening, ending, fonts and transitions.
 - **Lyrics**: paste the lines, then tap along once to time them.
+- **Ideas**: ready-made opening and ending lines for each topic. Pick one, change it, or write your own.
+- **Music cutting**: on the timeline, split the song, then trim, delete, repeat or reorder the pieces, or point one at another part of the song. Cuts land on the beat unless you turn that off. The song can also be the sound of a video file.
+- **More songs**: "Add a song" puts another song in at the playhead, and any piece can switch songs. New songs are set to the same loudness, and to the same beat when they are within 4% of it. Pieces can fade into each other.
+- **Zoom**: the slider, Ctrl and the wheel, or a pinch. Up close you can hit a single frame, and start and stop times can be typed.
 - **Loop**: the last scene carries on under the first words, so the reel repeats with no visible join.
 
 Photos with a similar shape or colour in them are lined up and cut together.
@@ -39,6 +45,9 @@ The editor fits phone screens, but `npm run dev` only answers this computer.
 | `lib/tune.ts` | The fine-tuning sliders and their starting values |
 | `lib/lettering.ts` | Fonts, and how "Automatic" picks a text style |
 | `lib/stage3d.ts` | The 3D browser window in "The twist" |
+| `lib/ideas.ts` | The opening and ending lines people can pick from |
+| `lib/cuts.ts` | How the song is split, trimmed and joined |
+| `components/Timeline.tsx` | The timeline. Its colours for each topic are in `app/globals.css` |
 | `lib/mix.ts` | How the song is muffled and opened, hits and whooshes |
 | `lib/song.ts` | Beat and drop detection, the built-in track |
 | `lib/server/film.ts` | How a site is opened, scrolled and filmed |

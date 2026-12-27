@@ -44,7 +44,7 @@ export async function add(b: Record<string, unknown>) {
     id: `${link.hostname.replace(/[^a-z0-9]+/gi, "-")}-${Date.now().toString(36)}`, url: link.href,
     type: SITE_TYPES.find((t) => t === b.type) ?? "song", layout: b.layout === "phone" ? "phone" : "wide",
     click: String(b.click ?? "").trim().slice(0, 80), hide: String(b.hide ?? "").replace(/[{}<>]/g, "").trim().slice(0, 300),
-    seconds: Number(b.seconds) ? Math.min(Math.max(Math.round(Number(b.seconds)), 8), 240) : 0,
+    seconds: Number(b.seconds) ? Math.min(Math.max(Math.round(Number(b.seconds)), 8), 300) : 0,
     status: "queued", message: "Waiting for the film before it", frames: 0, total: 0, title: link.hostname, created: Date.now(), reachedEnd: false, looks: [], scroll: [], notes: [],
   };
   studio.films.set(f.id, f); studio.queue.push(f.id); await save(f); void next(); return f;

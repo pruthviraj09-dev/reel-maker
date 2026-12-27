@@ -61,7 +61,7 @@ export function Home() {
           <summary>Filming options</summary>
           <div className="more">
             <label>Page layout<select value={layout} onChange={(e) => setLayout(e.target.value)}><option value="wide">Tablet, more of the scene</option><option value="phone">Phone, bigger text</option></select></label>
-            <label>Length of the take<select value={seconds} onChange={(e) => setSeconds(e.target.value)}><option value="">Fit it to the page</option><option value="20">20 seconds</option><option value="40">40 seconds</option><option value="60">60 seconds</option><option value="90">90 seconds</option><option value="120">2 minutes</option><option value="180">3 minutes</option><option value="240">4 minutes</option></select></label>
+            <label>Length of the take<select value={seconds} onChange={(e) => setSeconds(e.target.value)}><option value="">Fit it to the page</option><option value="20">20 seconds</option><option value="40">40 seconds</option><option value="60">60 seconds</option><option value="90">90 seconds</option><option value="120">2 minutes</option><option value="180">3 minutes</option><option value="240">4 minutes</option><option value="300">5 minutes</option></select></label>
             <label>Click this first<input value={click} onChange={(e) => setClick(e.target.value)} placeholder="Enter" /></label>
             <label>Hide these parts<input value={hide} onChange={(e) => setHide(e.target.value)} placeholder="#menu, .player" spellCheck={false} /></label>
           </div>

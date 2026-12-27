@@ -1,5 +1,6 @@
 import { direct, LONGEST, PACE, type Extra, type Plan } from "./director.ts";
 import type { CutId, Words } from "./hooks.ts";
+import { settle } from "./cuts.ts";
 import type { Song } from "./song.ts";
 import type { Tune } from "./tune.ts";
 import { FPS, SAMPLE, type Film } from "./types.ts";
@@ -38,13 +39,15 @@ export function wordsForPart(words: Words, cut: CutId, part: number, of: number)
 
 /** Directs every part. The song carries on from one part to the next while there is enough of it left. */
 export function series(film: Film, song: Song, cut: CutId, parts: Part[], tune: Pick<Tune, "speed" | "linger" | "hand">, words: (part: number) => Words, moved: (part: number) => Record<number, number>, drops: Record<number, number>, extra: Extra = {}): Plan[] {
-  const plans: Plan[] = []; let next = song.drop;
+  const plans: Plan[] = []; let next = song.drop, home = song.drop;
   parts.forEach((p, i) => {
     const piece: Film = { ...film, frames: p.to - p.from + 1, looks: film.looks.slice(p.from / SAMPLE, Math.floor(p.to / SAMPLE) + 1) };
     const own = Object.fromEntries(Object.entries(moved(i)).map(([k, v]) => [k, v - p.from]));
     const at = (drop: number) => direct(piece, { ...song, drop }, cut, words(i), own, tune, extra);
-    let drop = i ? drops[i] ?? next : song.drop, plan = at(drop);
-    if (i && drops[i] === undefined && drop + plan.duration - plan.drop > song.buffer.duration) { drop = song.drop; plan = at(drop); }
+    // A cut song plays in order from its start, so the first part decides where the opening falls.
+    if (!i && song.start !== undefined) home = (({ songStart, drop }) => songStart + drop)(settle(at(0), song));
+    let drop = i ? drops[i] ?? next : home, plan = at(drop);
+    if (i && drops[i] === undefined && drop + plan.duration - plan.drop > song.buffer.duration) { drop = home; plan = at(drop); }
     const bar = 240 / song.bpm; next = drop + Math.round((plan.endingAt - plan.drop) / bar) * bar;
     // Back to frame numbers of the whole film.
     plans.push({ ...plan, shots: plan.shots.map((s) => ({ ...s, keys: s.keys.map((k) => ({ ...k, f: k.f + p.from })) })), stops: plan.stops.map((s) => ({ ...s, from: s.from + p.from, to: s.to + p.from })), whole: film.frames - 1, tag: parts.length > 1 ? `part ${i + 1} of ${parts.length}` : "" });

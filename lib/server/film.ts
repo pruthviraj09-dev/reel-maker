@@ -8,6 +8,8 @@ const LAYOUT = {
   wide: { width: 720, height: 1280, scale: 1.5 },
   phone: { width: 432, height: 768, scale: 2.5 },
 };
+/** Seconds. A take this long becomes about five reels. */
+const LONGEST_TAKE = 300;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clock = readFile(join(process.cwd(), "lib/server/clock.js"), "utf8");
 
@@ -37,19 +39,55 @@ async function makeMeter(browser: Browser) {
   return (b64: string): Promise<Look> => page.evaluate((b) => (window as any).measure(b), b64);
 }
 
-async function open(page: Page, film: Film) {
+type Gate = { sure: boolean; hold: boolean; says: boolean; id: string; ways: { x: number; y: number; name: string; start: boolean }[] };
+/** Gets past "tap to enter" screens, which can sit on top of a page that already scrolls. */
+async function enter(page: Page, film: Film, change: () => Promise<number>) {
+  const gate = () => page.evaluate(() => __film.gate()).catch(() => null) as Promise<Gate | null>, note = (n: string) => { if (!film.notes.includes(n)) film.notes.push(n); };
+  // A layer over the page is only in the way if scrolling underneath it changes nothing you can see.
+  const hidden = async () => {
+    if ((await page.evaluate(() => __film.scroller())).range < 40) return true;
+    await change(); const still = await change(); await page.evaluate(() => __film.peek(.3)); await wait(1200); const moved = await change(); await page.evaluate(() => __film.peek(0)); await wait(500); return moved < Math.max(still * 2, .02);
+  };
+  for (let round = 0; round < 4; round++) {
+    let g = await gate(); if (!g) return;
+    // Loading screens leave by themselves, so give those time first.
+    for (const end = Date.now() + 15_000; g && !g.ways.length && !g.says && Date.now() < end; g = await gate()) await wait(500);
+    if (!g || !(g.sure || (await hidden()))) return;
+    const locked = (await page.evaluate(() => __film.scroller())).range < 40, id = g.id, gone = async (ms: number) => { for (const end = Date.now() + ms; Date.now() < end; ) { await wait(300); if ((await gate())?.id !== id) return true; } return false; };
+    // A page without a scrollbar may simply be one full-screen scene, so only press what clearly says it starts something.
+    const ways = locked && !g.sure ? g.ways.filter((w) => w.start) : g.ways; if (locked && !g.sure && !ways.length && !g.says) return;
+    const middle = { x: page.viewportSize()!.width / 2, y: page.viewportSize()!.height / 2, name: "", start: false }; let opened = false;
+    for (const w of [...ways, middle]) {
+      await page.mouse.move(w.x, w.y); await page.mouse.down(); await wait(g.hold ? 3500 : 60); await page.mouse.up();
+      if ((opened = await gone(w.start ? 12_000 : 7000))) { note(w.name ? `Pressed "${w.name}" to get into the site.` : "Tapped the start screen to get into the site."); break; }
+    }
+    if (!opened) { await page.keyboard.press("Enter"); opened = await gone(4000); }
+    if (!opened) { if (locked && !g.sure) return; throw new Error(`A start screen covers this site and nothing on it would open${g.ways[0]?.name ? ` (tried "${g.ways[0].name}")` : ""}. Under Filming options, type the words on its button in "Click this first".`); }
+    await wait(1500);
+  }
+}
+
+/** Downloads slip now and then. One missing font can push a title off the screen for the whole take, so try again. */
+async function mend(page: Page, film: Film) {
+  let left = 0; for (let i = 0; i < 3; i++) { left = await within(12_000, page.evaluate(() => __film.mend()) as Promise<number>).catch(() => left); if (!left) return; await wait(1200); }
+  const n = "Some fonts or pictures wouldn't download, so parts of the site may look different."; if (!film.notes.includes(n)) film.notes.push(n);
+}
+
+async function open(page: Page, film: Film, change: () => Promise<number>) {
   await page.goto(film.url, { waitUntil: "domcontentloaded", timeout: 45_000 });
-  await page.waitForLoadState("load", { timeout: 30_000 }).catch(() => film.notes.push("The page was still loading files after 30 seconds."));
+  await page.waitForLoadState("load", { timeout: 30_000 }).catch(() => { if (!film.notes.some((n) => n.startsWith("The page was still"))) film.notes.push("The page was still loading files after 30 seconds."); });
   await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
   await wait(2500);
   // Turn down cookie banners so they don't sit in the shot.
   const no = page.getByRole("button", { name: /^\s*(reject|decline|deny|refuse|only necessary|necessary only|no,? thanks)/i }).first();
   if (await no.isVisible().catch(() => false)) await no.click({ timeout: 2000 }).catch(() => {});
   if (film.click) {
-    const hit = page.getByText(film.click, { exact: false }).locator("visible=true").first();
+    // The name may be on the button itself, or only in its label for screen readers.
+    const hit = page.getByRole("button", { name: film.click }).or(page.getByText(film.click, { exact: false })).locator("visible=true").first();
     await hit.click({ timeout: 8000 }).catch(() => { throw new Error(`Couldn't find anything on the page that says "${film.click}".`); });
     await wait(2500);
   }
+  await enter(page, film, change);
   // Many sites lock scrolling behind a loading screen, so give them time to open up.
   const settle = async (ms: number) => {
     let s = await page.evaluate(() => __film.scroller());
@@ -63,7 +101,7 @@ async function open(page: Page, film: Film) {
   }
   if (film.hide) await page.addStyleTag({ content: `${film.hide}{visibility:hidden!important}` });
   await page.addStyleTag({ content: "::-webkit-scrollbar{display:none!important}html{scrollbar-width:none!important}" });
-  await wait(1200);
+  await mend(page, film); await wait(1200);
   return s as { range: number; screens: number };
 }
 
@@ -94,7 +132,7 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
 }
 
 /** Starts Chrome and opens the site, ready to film. */
-async function begin(film: Film) {
+export async function begin(film: Film) {
   const { width, height, scale } = LAYOUT[film.layout];
   const browser = await chromium.launch({
     channel: "chrome", headless: true,
@@ -109,11 +147,11 @@ async function begin(film: Film) {
     context.on("page", (p) => { if (p !== page) p.close().catch(() => {}); });
     const cdp: CDPSession = await context.newCDPSession(page);
     const snap = async (small = false) => (await within(15_000, cdp.send("Page.captureScreenshot", {
+      // No clip here: it is measured from the top of the page, not the screen, so it goes blank once the page scrolls.
       format: "jpeg", quality: small ? 60 : 90, optimizeForSpeed: true,
-      ...(small ? { clip: { x: 0, y: 0, width, height, scale: .25 } } : {}),
     }))).data;
     const go = (at: number | null, steps: number, dt: number, perFrame: number) => within(30_000, page.evaluate(([at, steps, dt, per]) => __film.go(at, steps, dt, per), [at, steps, dt, perFrame] as [number | null, number, number, number]));
-    const size = await within(120_000, open(page, film)); await page.evaluate(() => __film.hold());
+    const size = await within(180_000, open(page, film, async () => (await meter(await snap(true))).change)); await page.evaluate(() => __film.hold());
     return { page, meter: (b: string) => within(15_000, meter(b)), snap, go, size, close, middle: [width / 2, height / 2] as const };
   } catch (e) { await close(); throw e; }
 }
@@ -139,6 +177,8 @@ export async function shoot(film: Film, dir: string, stopped: () => boolean, sav
         await set.go(i / (stops - 1), 24, 24, 4); await wait(40);
         seen.push(await set.meter(await set.snap(true)));
       }
+      // Things further down only start downloading during that walk.
+      await mend(set.page, film);
       if (seen.length > 1) {
         const score = seen.map((x) => x.colour * 1.2 + x.detail * 1.5 + (x.light < .04 ? -.4 : 0)), lo = Math.min(...score), hi = Math.max(...score);
         weights = score.map((x) => .75 + .7 * (x - lo) / Math.max(hi - lo, 1e-3));
@@ -147,7 +187,7 @@ export async function shoot(film: Film, dir: string, stopped: () => boolean, sav
     }
 
     // Long pages get a long take. The editor splits it into parts rather than rushing through it.
-    const seconds = film.seconds || Math.round(Math.min(Math.max(screens * 2.2 + 6, 18), 180));
+    const seconds = film.seconds || Math.round(Math.min(Math.max(screens * 2.2 + 6, 18), LONGEST_TAKE));
     film.seconds = seconds; film.total = seconds * FPS; film.frames = 0; film.status = "filming"; film.message = "Filming";
     const path = pace(weights, film.total); film.scroll = path.map((x) => Math.round(x * 1e4) / 1e4); await save();
     if (wheel) await set.page.mouse.move(...set.middle);
@@ -170,6 +210,7 @@ export async function shoot(film: Film, dir: string, stopped: () => boolean, sav
       }
     }
     film.reachedEnd = wheel || (await set.page.evaluate(() => __film.atEnd()));
+    if (await set.page.evaluate(() => __film.tidied()).catch(() => 0)) film.notes.push("Hid a floating video player, because it would only film as a black box.");
     if (!film.reachedEnd) film.notes.push("The page grew while filming, so the very bottom may be missing.");
     film.status = "done"; film.message = "Done"; await save();
   } finally { await set.close(); }

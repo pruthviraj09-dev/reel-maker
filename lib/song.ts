@@ -1,14 +1,38 @@
+import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from "mediabunny";
+import { isVideo } from "./clip.ts";
+
 export const RATE = 48_000;
-export type Song = { name: string; buffer: AudioBuffer; bpm: number; firstBeat: number; drop: number; energy: number[] };
+export type Song = { name: string; buffer: AudioBuffer; bpm: number; firstBeat: number; drop: number; energy: number[];
+  /** Set once the song has been cut: the reel then plays it in order from here, instead of lining its drop up with the opening. */
+  start?: number;
+  /** The same song at its own speed, when it has been sped up or slowed to share another song's beat. */
+  own?: Song };
 /** `energy` holds this many values a second. */
 export const ENERGY_RATE = 10;
 
 export async function readSong(file: File): Promise<Song> {
   const ctx = new OfflineAudioContext(2, 1, RATE);
   let buffer: AudioBuffer;
-  try { buffer = await ctx.decodeAudioData(await file.arrayBuffer()); } catch { throw new Error("That file couldn't be read as music. Try an MP3, WAV or M4A."); }
+  try { buffer = isVideo(file) ? await soundOf(file) : await ctx.decodeAudioData(await file.arrayBuffer()); } catch { throw new Error(isVideo(file) ? "No sound could be read from that video. Try an MP4 that plays with sound." : "That file couldn't be read as music. Try an MP3, WAV or M4A."); }
   if (buffer.duration < 8) throw new Error("That song is too short. It needs to be at least 8 seconds.");
   return { name: file.name.replace(/\.[^.]+$/, ""), buffer, ...listen(buffer) };
+}
+
+/** Plays a song a little faster or slower, the way a DJ matches two records. */
+export async function paced(song: Song, by: number): Promise<Song> {
+  const c = new OfflineAudioContext(2, Math.ceil(song.buffer.length / by), RATE), s = c.createBufferSource(); s.buffer = song.buffer; s.playbackRate.value = by; s.connect(c.destination); s.start();
+  const buffer = await c.startRendering(), energy = Array.from({ length: Math.ceil(song.energy.length / by) }, (_, i) => song.energy[Math.min(Math.floor(i * by), song.energy.length - 1)]);
+  return { ...song, buffer, energy, bpm: song.bpm * by, firstBeat: song.firstBeat / by, drop: song.drop / by, own: song };
+}
+
+/** Longest stretch of a video's sound that is used, in seconds. */
+const MOST = 600;
+/** The sound of a video file, without loading its pictures. */
+async function soundOf(file: File) {
+  const track = await new Input({ formats: ALL_FORMATS, source: new BlobSource(file) }).getPrimaryAudioTrack(); if (!track || !(await track.canDecode())) throw new Error("silent");
+  const first = await track.getFirstTimestamp(), length = Math.min(await track.computeDuration() - first, MOST), out = new OfflineAudioContext(2, Math.max(Math.ceil(length * RATE), 1), RATE);
+  for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers(first, first + length)) { const s = out.createBufferSource(); s.buffer = buffer; s.connect(out.destination); s.start(Math.max(timestamp - first, 0)); }
+  return out.startRendering();
 }
 
 /** Finds the tempo, where the beats fall, and the moment the song opens up. */
