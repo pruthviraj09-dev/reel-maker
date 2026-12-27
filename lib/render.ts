@@ -133,7 +133,7 @@ export class Renderer {
       this.paint(plan, style, t, pic, detail); ctx.globalAlpha = left * left * (3 - 2 * left); ctx.drawImage(this.last, 0, 0); ctx.globalAlpha = 1;
     } else this.paint(plan, style, t, pic, detail);
     const L = { opening: dressed(text.opening, theme, "opening"), ending: dressed(text.ending, theme, "ending"), lyric: dressed(text.lyrics, theme, "lyrics"), caption: dressed(text.captions, theme, "lyrics") };
-    for (const x of plan.texts) if (x.style !== "window" && !x.world && t >= x.start && t < x.end) { if (x.role === "lyric") this.sing(x, t, plan, L.lyric); else if (x.role === "caption") this.sing(x, t, plan, x.look ? dressed(x.look, theme, "lyrics") : L.caption); else this.write(x, t, plan, x.role === "first" || x.role === "second" ? L.opening : L.ending); }
+    for (const x of plan.texts) if (x.style !== "window" && !x.world && !x.hidden && t >= x.start && t < x.end) { if (x.role === "lyric") this.sing(x, t, plan, L.lyric); else if (x.role === "caption") this.sing(x, t, plan, x.look ? dressed(x.look, theme, "lyrics") : L.caption); else this.write(x, t, plan, x.role === "first" || x.role === "second" ? L.opening : L.ending); }
     if (plan.tag) this.tag(plan, t);
     if (mark.name.trim()) this.sign(mark, t, plan);
   }
@@ -267,19 +267,19 @@ export class Renderer {
 
   /** A sung line. Words land on the beat, fill in, or take the screen one at a time. */
   private sing(x: Text, t: number, plan: Plan, L: Lettering) {
-    const { ctx, w, h } = this, k = w / 1080, since = t - x.start, gone = clamp((x.end - t) / .12), how = x.how ?? "words", gap = x.gap ?? .3, big = how === "big", text = cased(x.text, L, big), F = face(L, plan.type, true); let size = 0;
+    const { ctx, w, h } = this, k = w / 1080, since = t - (x.cue ?? x.start), gone = clamp((x.end - t) / .12), how = x.how ?? "words", gap = x.gap ?? .3, big = how === "big", text = cased(x.text, L, big), F = face(L, plan.type, true); let size = 0;
     const font = (px: number) => { size = px; ctx.font = F.font(px * k); ctx.letterSpacing = `${L.letter * px * k}px`; }, wide = (s: string) => ctx.measureText(s).width - L.letter * size * k, x0 = (width: number) => (L.align === "left" ? 90 * k : L.align === "right" ? w - 90 * k - width : (w - width) / 2);
     const inset = plan.theme === "scrapbook" ? 760 : plan.theme === "booklet" ? 820 : 900; ctx.save(); ctx.translate(((x.x ?? .5) - .5) * w, 0); ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.fillStyle = L.color; const shade = () => { ctx.shadowColor = `rgba(0,0,0,${.9 * L.shadow})`; ctx.shadowBlur = 30 * k * (.4 + L.shadow); }, bare = () => { ctx.shadowColor = "transparent"; };
     const y = h * clamp(x.y + L.height, .16, .8), strip = (at: number, width: number, cy: number, alpha: number) => { if (!L.mark || alpha <= 0) return; bare(); ctx.globalAlpha = alpha; ctx.fillStyle = L.markColor; ctx.fillRect(at - 18 * k, cy - size * .6 * k, width + 36 * k, size * 1.2 * k); ctx.fillStyle = L.color; };
     if (big) {
-      const words = text.split(/\s+/), each = Math.max(gap, Math.min((x.end - x.start) / words.length, .6)), i = Math.min(Math.floor(since / each), words.length - 1), a = since - i * each, pop = 1 + .32 * (1 - out3(a / .2)); font(200); font(Math.min(200 * (inset - 40) * k / wide(words[i]), 330) * Math.min(L.size, 1.3));
+      const words = text.split(/\s+/), each = x.role === "lyric" ? gap : Math.max(gap, Math.min((x.end - x.start) / words.length, .6)), i = x.wordStarts ? Math.max(0, x.wordStarts.findLastIndex(at => at <= since)) : Math.min(Math.floor(since / each), words.length - 1), a = since - (x.wordStarts?.[i] ?? i * each), pop = 1 + .32 * (1 - out3(a / .2)); font(200); font(Math.min(200 * (inset - 40) * k / wide(words[i]), 330) * Math.min(L.size, 1.3));
       ctx.translate(w / 2, y); ctx.scale(pop, pop); ctx.translate(-w / 2, 0); ctx.globalAlpha = gone * clamp(a / .05); const at = x0(wide(words[i])); strip(at, wide(words[i]), 0, ctx.globalAlpha); shade(); ctx.globalAlpha = gone * clamp(a / .05); ctx.fillText(words[i], at, 0);
     } else {
       font((text.length > 40 ? 78 : text.length > 24 ? 92 : 108) * L.size * (L.font === "auto" ? 1 : F.scale)); const lines = this.wrap(text, (inset - 60) * k), most = Math.max(...lines.map(wide)); if (most > inset * k) font(size * inset * k / most);
       const lh = size * L.line * .94 * k; let i = 0; lines.forEach((line, j) => {
         const cy = y + (j - (lines.length - 1) / 2) * lh; let px = x0(wide(line));
         for (const word of line.split(" ")) {
-          const a = since - (how === "line" ? j * .07 : i * gap), on = out3(a / .2), width = ctx.measureText(word + " ").width, own = ctx.measureText(word).width - L.letter * size * k; i++;
+          const a = since - (how === "line" ? j * .07 : x.wordStarts?.[i] ?? i * gap), on = out3(a / .2), width = ctx.measureText(word + " ").width, own = ctx.measureText(word).width - L.letter * size * k; i++;
           const alpha = gone * (how === "fill" ? out3(since / .2) * (a >= 0 ? 1 : .34) : clamp(a / .07)); if (alpha > 0) { strip(px, own, cy, how === "fill" ? (a >= 0 ? gone : 0) : alpha); shade(); ctx.globalAlpha = alpha; ctx.save(); ctx.translate(px + own / 2, cy + (how === "fill" ? 0 : (1 - on) * 26 * k)); const z = how === "words" ? 1 + .22 * (1 - on) : how === "fill" && a >= 0 ? 1 + .07 * Math.exp(-a * 9) : 1; ctx.scale(z, z); ctx.fillText(word, -own / 2, 0); if (L.shadow > 0) ctx.fillText(word, -own / 2, 0); ctx.restore(); }
           px += width;
         }

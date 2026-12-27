@@ -30,27 +30,31 @@ export class Theatre {
     if (t < drop) this.begin(plan, t); else if (plan.outro && t >= endingAt) this.finish(plan, t);
     else {
       let i = 0; while (i < L.length - 1 && t >= L[i + 1].start) i++; const a = L[i], since = t - a.start, before = L[i - 1];
-      if (a.into === "iris" && before && since < .36) { this.scene(plan, before, t); const r = into(since / .36) * 1250 + 20, p = this.hold(a, this.actor(a, t), t, plan); this.keep(); this.scene(plan, a, t); this.under(() => { this.c.beginPath(); this.c.rect(0, 0, W, H); this.c.moveTo(p.x + r, p.y - p.size * .62); this.c.arc(p.x, p.y - p.size * .62, r, 0, Math.PI * 2, true); this.c.clip("evenodd"); }); this.c.strokeStyle = "#fff"; this.c.lineWidth = 16; this.c.beginPath(); this.c.arc(p.x, p.y - p.size * .62, r, 0, 7); this.c.stroke(); }
-      else this.scene(plan, a, t);
-      // A whip pan leaves one scene and lands in the next.
-      const next = L[i + 1], leave = next?.into === "whip" ? clamp((t - next.start + .13) / .13) : 0, land = a.into === "whip" ? 1 - out(since / .24) : 0;
-      if (leave > .02) this.smear(-next.way * leave ** 2 * 620, leave); else if (land > .02) this.smear(a.way * land * 760, land);
-      if (a.into === "flash" && since < .3) { this.c.fillStyle = `rgba(255,255,255,${.95 * (1 - out(since / .3))})`; this.c.fillRect(0, 0, W, H); }
+      const next = L[i + 1];
+      const duration = Math.min(plan.beat * .48, .26, (a.end - a.start) / 3);
+      const left = a.end - t;
+      this.scene(plan, a, t);
+      if (next && left < duration && this.actor(next, next.start)) {
+        // Finish the dissolve at the cue. Keep the outgoing scene in motion.
+        this.keep();
+        this.scene(plan, next, next.start, true, 0, false);
+        this.c.save();
+        this.c.globalAlpha = both(left / duration);
+        this.c.drawImage(this.spare, 0, 0, W, H);
+        this.c.restore();
+      }
     }
     return this.canvas;
   }
   private key = "#5bb8ef"; private cast!: Pose[]; private troupe!: Troupe; private look!: Lettering;
   private reset() { this.c.setTransform(this.k, 0, 0, this.k, 0, 0); this.c.globalAlpha = 1; this.c.globalCompositeOperation = "source-over"; this.c.filter = "none"; }
   private keep() { const g = this.spare.getContext("2d")!; g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(this.canvas, 0, 0); }
-  /** Puts what was kept back on top, inside a shape. */
-  private under(shape: () => void) { const { c } = this; c.save(); shape(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(this.spare, 0, 0); c.restore(); }
-  private smear(dx: number, much: number) { this.keep(); const { c } = this, n = 9; c.save(); for (let i = 0; i < n; i++) { const x = dx + (i / (n - 1) - .5) * 520 * much; c.globalAlpha = 1 / (i + 1); for (const o of [-W, 0, W]) if (Math.abs(x + o) < W) c.drawImage(this.spare, x + o, 0, W, H); } c.restore(); }
   private view(cam: Cam, depth: number) { const { c, k } = this, z = 1 + (cam.zoom - 1) * (.3 + .7 * depth); c.setTransform(k * z, 0, 0, k * z, k * (W / 2 * (1 - z) - cam.x * depth * z), k * (H * .55 * (1 - z) - cam.y * depth * z)); }
 
   private camera(plan: Plan, a: Act, t: number): Cam {
     const life = both((t - a.start) / (a.end - a.start)) * .35 + clamp((t - a.start) / (a.end - a.start)) * .65, hand = plan.hand, E = plan.acts!.energy, wide = { in: mix(1.05, 1.2, life), out: mix(1.22, 1.06, life), left: 1.12, right: 1.12, up: mix(1.16, 1.1, life) }[a.move];
-    const pop = a.into === "zoom" ? 1 + .55 * (1 - out((t - a.start) / .3)) : 1, D = t - a.turn, beat = (((t - plan.drop) % plan.beat) + plan.beat) % plan.beat;
-    return { zoom: Math.max(1.02, wide * pop * (1 + (D > 0 ? Math.exp(-D * 9) * .05 : 0) + Math.exp(-beat * 9) * .014 * E * (.4 + a.loud))), x: { left: mix(52, -52, life), right: mix(-52, 52, life), in: 0, out: 0, up: 0 }[a.move] + Math.sin(t * 1.3) * 9 * hand + Math.sin(t * 3.1) * 3 * hand, y: (a.move === "up" ? mix(34, -20, life) : 0) + Math.sin(t * 1.7 + 1) * 7 * hand };
+    const D = t - a.turn, beat = (((t - plan.drop) % plan.beat) + plan.beat) % plan.beat;
+    return { zoom: Math.max(1.02, wide * (1 + (D > 0 ? Math.exp(-D * 9) * .05 : 0) + Math.exp(-beat * 9) * .014 * E * (.4 + a.loud))), x: { left: mix(52, -52, life), right: mix(-52, 52, life), in: 0, out: 0, up: 0 }[a.move] + Math.sin(t * 1.3) * 9 * hand + Math.sin(t * 3.1) * 3 * hand, y: (a.move === "up" ? mix(34, -20, life) : 0) + Math.sin(t * 1.7 + 1) * 7 * hand };
   }
 
   /** The still parts of a place, painted once and kept. */
@@ -60,14 +64,14 @@ export class Theatre {
   }
   private now(plan: Plan, a: Act, t: number): Now { const beat = (t - plan.drop) / plan.beat, q = ((beat % 1) + 1) % 1; return { t: t - a.start + chance(plan.acts!.seed) * 3 + 2, life: clamp((t - a.start) / (a.end - a.start)), pulse: Math.exp(-q * 4.6) * (Math.floor(beat) % 2 ? .6 : 1) * (.35 + plan.acts!.energy), beat: beat + 64, loud: a.loud, key: this.key, night: a.night, seed: plan.acts!.seed % 97 }; }
 
-  private scene(plan: Plan, a: Act, t: number, who = true, dark = 0) {
+  private scene(plan: Plan, a: Act, t: number, who = true, dark = 0, showWords = true) {
     const { c } = this, P = PLACE[a.place], cam = this.camera(plan, a, t), n = this.now(plan, a, t);
     P.layers.forEach((l, i) => { this.view(cam, l.depth); const img = this.layers(a)[i]; if (l.run) { const x = -((n.t * l.run) % 1480) - SIDE; for (let q = 0; q < 3; q++) if (x + q * 1480 < W + SIDE) c.drawImage(img, x + q * 1480, 0, 1481, H); } else c.drawImage(img, -SIDE, 0, W + SIDE * 2, H); });
     this.view(cam, .5); c.save(); P.live?.(c, n); c.restore();
     // Sadness takes the colour out of the world, but not out of them.
     if (a.mood === "sad") { this.reset(); c.globalCompositeOperation = "saturation"; c.globalAlpha = .42 * clamp((t - a.start) / 1.1); c.fillStyle = "#7d8290"; c.fillRect(0, 0, W, H); this.reset(); }
     this.view(cam, .6); air(c, a.weather, n, false); if (dark) { this.reset(); c.fillStyle = `rgba(3,4,10,${.94 * dark})`; c.fillRect(0, 0, W, H); }
-    const said = plan.texts.find((x) => x.world && t >= x.start && t < x.end), act = this.actor(a, t), p = act ? this.hold(a, act, t, plan) : null, low = !!said && a.near && a.frame === "close";
+    const said = showWords && plan.texts.find((x) => !x.hidden && x.world && t >= x.start && t < x.end), act = this.actor(a, t), p = act ? this.hold(a, act, t, plan) : null, low = !!said && a.near && a.frame === "close";
     if (said && !low) { this.view(cam, .72); this.words(said, t, plan, a, p ? Math.min(p.y - p.size + 12, 800) : 760, 1 + (cam.zoom - 1) * .8); }
     if (who && act && p) this.person(plan, a, act, { ...p, dark }, cam, t);
     this.view(cam, 1.15); c.save(); if (!dark) { P.front?.(c, n); air(c, a.weather, n, true); } c.restore(); if (said && low) { this.view(cam, .9); this.words(said, t, plan, a, 1580, 1 + (cam.zoom - 1) * .93); } this.reset();
@@ -86,10 +90,22 @@ export class Theatre {
 
   private person(plan: Plan, a: Act, act: Actor, p: Held, cam: Cam, t: number) {
     const { c, k } = this, P = PLACE[a.place], T = twos(t), E = plan.acts!.energy * (.55 + a.loud * .7), since = t - a.start, D = t - a.turn, beat = (T - plan.drop) / plan.beat, soft = a.does === "sleep" || a.does === "cry" || a.mood === "sad" ? .45 : a.frame === "ride" ? .5 : 1, slow = soft < 1 ? beat / 2 : beat, nod = (1 - Math.cos(slow * Math.PI * 2)) / 2, sway = Math.sin(slow * Math.PI);
-    const come = a.into === "none" && plan.drop ? 1 : spring(since / .42), turned = a.calm !== undefined && D > 0 ? spring(D / .34) : 1, floats = !P.floor && a.frame === "whole", hop = a.does === "jump" ? Math.abs(Math.sin(beat * Math.PI)) * 105 * (.4 + E) : 0, land = a.does === "jump" ? (1 - Math.abs(Math.sin(beat * Math.PI))) ** 6 * .09 : 0;
+    const come = a.into !== "none" || plan.drop ? 1 : spring(since / .42), turned = a.calm !== undefined && D > 0 ? spring(D / .34) : 1, floats = !P.floor && a.frame === "whole", hop = a.does === "jump" ? Math.abs(Math.sin(beat * Math.PI)) * 105 * (.4 + E) : 0, land = a.does === "jump" ? (1 - Math.abs(Math.sin(beat * Math.PI))) ** 6 * .09 : 0;
     const held: Held = { ...p, x: p.x + (chance(Math.floor(T * 12)) - .5) * 1.6, y: p.y + (1 - come) * (a.frame === "close" ? 210 : 130) - hop + (floats ? Math.sin(T * 1.5) * 26 : 0) + (a.frame === "ride" ? Math.sin(T * 31) * 2.6 - Math.max(0, Math.sin(T * 4.1)) ** 9 * 13 : 0),
       bob: nod * 17 * E * soft * (a.frame === "close" ? 1.7 : 1), tilt: sway * .052 * E * soft + (a.does === "sing" ? Math.sin(T * 3.1) * .03 : 0), lean: sway * (a.frame === "close" ? 24 : 15) * E * soft, breath: 5 + Math.sin(T * 2.4) * 5, turn: (floats ? Math.sin(T * .9) * .05 : 0) + (a.frame === "ride" ? Math.sin(T * 1.6) * .008 : 0), squash: (1 - come) * -.1 + (turned < 1 || (D > 0 && D < .34) ? (1 - turned) * .11 : 0) + land + nod * .012 * E,
       tint: P.tint, rim: P.rim, side: P.side, blink: this.blink(T, plan.acts!.seed + a.pose), mouth: plan.acts!.lips && a.does !== "sleep" && a.does !== "mad" ? this.mouth(plan, T) : 0 };
+    // Keep the complete pose inside the camera even at the peak of a push-in.
+    if (a.frame !== "close" && !a.near || a.frame === "ride" || a.frame === "card") {
+      const body = act.face.body;
+      const halfWidth = (W / 2 - 60) / cam.zoom;
+      const center = W / 2 + cam.x;
+      const size = Math.min(held.size, halfWidth * 2 * body.h / body.w);
+      const radius = size * body.w / body.h / 2;
+      held.size = size;
+      held.x = clamp(held.x, center - halfWidth + radius, center + halfWidth - radius);
+      held.y = Math.min(held.y, H * .55 + cam.y + (H * .45 - 60) / cam.zoom);
+      p = { ...p, x: held.x, size, y: held.y + hop };
+    }
     // From the page into pixels, through the camera.
     this.view(cam, 1); const m = c.getTransform(), S = (q: Held): Held => ({ ...q, x: q.x * m.a + m.e, y: q.y * m.a + m.f, size: q.size * m.a, bob: (q.bob ?? 0) * m.a, lean: (q.lean ?? 0) * m.a, breath: (q.breath ?? 0) * m.a });
     if (P.floor && a.frame !== "close" && a.frame !== "card") { const w = act.face.body.w / act.face.body.h * p.size * (a.frame === "ride" ? .5 : .46), q = 1 - hop / 260; c.save(); c.translate(p.x, p.y - 8); c.scale(1, .13); c.fillStyle = "#04040f"; for (const [r, o] of [[1.12, .2], [.95, .28], [.75, .3]]) { c.globalAlpha = o * q; c.beginPath(); c.arc(0, 0, w * r * q, 0, 7); c.fill(); } c.restore(); }
@@ -105,14 +121,14 @@ export class Theatre {
   private blink(t: number, seed: number) { let b = 0; for (const n of [Math.floor(t / 1.9) - 1, Math.floor(t / 1.9), Math.floor(t / 1.9) + 1]) { const at = (n + .2 + chance(n * 3.3 + seed) * .7) * 1.9; b = Math.max(b, 1 - Math.abs(t - at) / .13); if (chance(n * 7.7 + seed) > .7) b = Math.max(b, 1 - Math.abs(t - at - .28) / .11); } return clamp(b * 1.4); }
   /** Opens on each syllable of the word being sung. */
   private mouth(plan: Plan, t: number) {
-    const x = plan.texts.findLast((q) => q.role === "lyric" && t >= q.start && t < q.end); if (!x) return 0; const words = x.text.split(/\s+/), gap = x.gap ?? .3, since = t - x.start, i = Math.min(Math.floor(since / gap), words.length - 1), w = words[i], parts = Math.max(1, (w.match(/[aeiouy]+|[\u0900-\u097f]/gi) ?? [1]).length), room = i === words.length - 1 ? Math.max(gap * 1.5, .5) : gap, q = (since - i * gap) / room; if (q > 1) return 0;
+    const x = plan.texts.findLast((q) => q.role === "lyric" && t >= q.start && t < q.end); if (!x) return 0; const words = x.text.split(/\s+/), gap = x.gap ?? .3, since = t - (x.cue ?? x.start), i = x.wordStarts ? Math.max(0, x.wordStarts.findLastIndex(at => at <= since)) : Math.min(Math.floor(since / gap), words.length - 1), w = words[i], parts = Math.max(1, (w.match(/[aeiouy]+|[\u0900-\u097f]/gi) ?? [1]).length), room = i === words.length - 1 ? Math.max(gap * 1.5, .5) : gap, q = (since - (x.wordStarts?.[i] ?? i * gap)) / room; if (q > 1) return 0;
     const wide = /[aoAO]|ा|ो/.test(w) ? 1 : .7; return clamp(Math.abs(Math.sin(q * Math.PI * Math.min(parts, Math.max(1, Math.round(room * 6))))) * wide * (i === words.length - 1 ? 1 - q * .4 : 1));
   }
 
   /** Sung words, made out of whatever the place would make them out of, standing behind the character. */
   private words(x: Text, t: number, plan: Plan, a: Act, foot: number, zoom: number) {
-    const { c, k } = this, P = PLACE[a.place], L = this.look, own = L.font !== "auto", F = LETTERS[P.made], since = t - x.start, gone = clamp((x.end - t) / .12), how = x.how ?? "words", gap = x.gap ?? .3, big = how === "big", all = (L.caps === "auto" ? (F.caps && !own ? x.text.toUpperCase() : own ? cased(x.text, L, true) : x.text) : cased(x.text, L, false)).split(/\s+/), colour = L.color === "#ffffff" ? P.colour : L.color;
-    const at = big ? Math.min(Math.floor(since / Math.max(gap, .2)), all.length - 1) : 0, words = big ? [all[at]] : all, css = own ? face(L, "song", true).font : (px: number) => F.font.replace("1px", `${px}px`), scale = own ? 1 : F.size, font = (px: number) => { c.font = css(px); c.letterSpacing = `${L.letter * px}px`; };
+    const { c, k } = this, P = PLACE[a.place], L = this.look, own = L.font !== "auto", F = LETTERS[P.made], since = t - (x.cue ?? x.start), gone = clamp((x.end - t) / .12), how = x.how ?? "words", gap = x.gap ?? .3, big = how === "big", all = (L.caps === "auto" ? (F.caps && !own ? x.text.toUpperCase() : own ? cased(x.text, L, true) : x.text) : cased(x.text, L, false)).split(/\s+/), colour = L.color === "#ffffff" ? P.colour : L.color;
+    const at = big ? (x.wordStarts ? Math.max(0, x.wordStarts.findLastIndex(at => at <= since)) : Math.min(Math.floor(since / gap), all.length - 1)) : 0, words = big ? [all[at]] : all, css = own ? face(L, "song", true).font : (px: number) => F.font.replace("1px", `${px}px`), scale = own ? 1 : F.size, font = (px: number) => { c.font = css(px); c.letterSpacing = `${L.letter * px}px`; };
     // As large as fits in the room above their head, on no more than three lines.
     const top = 1056 - 756 / zoom, most = 930 / zoom, room = Math.min(foot - top, 430), lh = own ? L.line * .9 : F.line * (L.line / 1.2); let good = 0, best: { size: number; lines: string[] } = { size: 0, lines: [words.join(" ")] }; font(100);
     for (let n = 1; n <= Math.min(words.length, 4); n++) { const total = c.measureText(words.join(" ")).width / n, lines: string[] = []; let line = ""; for (const w of words) { const next = line ? `${line} ${w}` : w; if (line && lines.length < n - 1 && c.measureText(next).width > total * 1.1) { lines.push(line); line = w; } else line = next; } lines.push(line); const wides = lines.map((l) => c.measureText(l).width), lone = Math.min(...wides) < Math.max(...wides) * .34 ? .7 : 1, size = Math.min(most / Math.max(...lines.map((l) => c.measureText(l).width)) * 100, room / lines.length / lh, 250 * scale); const worth = size * (1 - n * .07) * lone; if (worth > good) { good = worth; best = { size, lines }; } }
@@ -120,7 +136,7 @@ export class Theatre {
     best.lines.forEach((line, j) => {
       const width = c.measureText(line).width; let px = L.align === "left" ? -most / 2 : L.align === "right" ? most / 2 - width : -width / 2; const y = (j + .5) * size * lh - tall / 2 + size * .34;
       for (const w of line.split(" ")) {
-        const n = i++, d = since - (how === "line" ? j * .09 : big ? n * Math.max(gap, .2) : n * gap), on = out(d / .16), wide = c.measureText(w).width, full = c.measureText(w + " ").width; c.save(); c.globalAlpha = gone;
+        const n = i++, d = since - (how === "line" ? j * .09 : x.wordStarts?.[n] ?? n * gap), on = out(d / .16), wide = c.measureText(w).width, full = c.measureText(w + " ").width; c.save(); c.globalAlpha = gone;
         if (d < 0 && P.made !== "neon" && how !== "fill") { c.restore(); px += full; continue; }
         const pop = d < 0 ? 1 : 1 + .26 * (1 - on), wob = P.made === "air" ? Math.sin(t * 1.8 + n) * 7 : 0; c.translate(px + wide / 2, y - size * .3 + wob + (P.made === "neon" ? 0 : (1 - on) * 34)); c.scale(pop, pop); if (P.made === "paint" || P.made === "ink") c.rotate((chance(n + x.start) - .5) * .05); c.translate(-wide / 2, size * .3); this.letter(c, w, P.made, colour, size, d, k, n, t); c.restore(); px += full;
       }

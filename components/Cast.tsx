@@ -2,13 +2,13 @@
 import { useState } from "react";
 import { doingIn, faceIn, sungFrom, type Act, type CastEdit, type Cue } from "@/lib/cast";
 import { DOING_NAMES, DOINGS, PLACE_NAMES, PLACES, WEATHER_NAMES, WEATHERS, type Doing, type PlaceId, type Weather } from "@/lib/feeling";
-import { linesOf, UNSUNG, type Lyrics } from "@/lib/lyrics";
+import { firstSung, linesOf, type Lyrics } from "@/lib/lyrics";
 import { pictures, sendCast, unreadable } from "@/lib/recruit";
 import { MOST_POSES, poseThumb, type Film } from "@/lib/types";
 
 /** Who does what on each line: pick a scene, then change the picture, the place or the weather. */
 export function CastPanel({ film, edit, change, acts, lyrics, pick, setPick, grown, say, write }: { film: Film; edit: CastEdit; change: (x: Partial<CastEdit>) => void; acts: Act[]; lyrics: Lyrics; pick: number | null; setPick: (i: number | null) => void; grown: (f: Film) => void; say: (error: string) => void; write: () => void }) {
-  const cast = film.cast!, [adding, setAdding] = useState(""), a = pick !== null ? acts[pick] : undefined, cue: Cue = (a && edit.each[a.key]) || {}, lines = linesOf(lyrics), sung = sungFrom(lyrics, edit), first = sung.times.filter((t) => t === UNSUNG).length, shown = new Set(acts.map((x) => x.line).filter(Boolean)).size, face = faceIn(cast, edit);
+  const cast = film.cast!, [adding, setAdding] = useState(""), a = pick !== null ? acts[pick] : undefined, cue: Cue = (a && edit.each[a.key]) || {}, lines = linesOf(lyrics), sung = sungFrom(lyrics, edit), first = firstSung(sung.times), shown = new Set(acts.map((x) => x.line).filter(Boolean)).size, face = faceIn(cast, edit);
   const set = (x: Cue) => { if (!a) return; const next = Object.fromEntries(Object.entries({ ...cue, ...x }).filter(([, v]) => v !== undefined)) as Cue, each = { ...edit.each }; if (Object.keys(next).length) each[a.key] = next; else delete each[a.key]; change({ each }); };
   async function add(files: File[]) {
     const got = pictures(files); if (!got.length) return; say(""); let now = film;

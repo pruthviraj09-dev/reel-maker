@@ -9,7 +9,8 @@ import { AS_SHOT, CHANGES, clearSpot, directPhotos, MANY, MINUTE, picturesFor, P
 import { Frames, framesFor, photoFrames, Renderer, VIBES, type VibeId } from "@/lib/render";
 import { makeVideo } from "@/lib/save";
 import { backdrop, loadFonts, PLAIN, type Letterings } from "@/lib/lettering";
-import { lineTimes, NO_LYRICS, SINGING, timed, UNSUNG, withLyrics, type Lyrics, type Singing } from "@/lib/lyrics";
+import { useVocals } from "@/lib/vocals";
+import { firstSung, lineTimes, NO_LYRICS, SINGING, timed, UNSUNG, withLyrics, type Lyrics, type Singing } from "@/lib/lyrics";
 import { shapeOf, type Shape } from "@/lib/match";
 import { THEME, THEMES, type ThemeId } from "@/lib/themes";
 import { assemble, best, insert, leadOf, lengthOf, pull, settle, within, startsOf, toEdited, toSource, whole, type Piece } from "@/lib/cuts";
@@ -27,6 +28,16 @@ import { Troupe } from "@/lib/puppet";
 import { GENTLE, LIGHT, MOTION, NO_MARK, type PageMark, type Slider, type Tune } from "@/lib/tune";
 import { builtIn, ENERGY_RATE, paced, readSong, type Song } from "@/lib/song";
 import { frameUrl, poseThumb, smallUrl, thumbUrl, SITE_TYPES, type Film, type PhotoType, type SiteType } from "@/lib/types";
+
+// The output clock follows the samples reaching the speakers, including device latency.
+function audibleTime(ctx: AudioContext) {
+  const stamp = ctx.getOutputTimestamp?.();
+  if (stamp?.performanceTime && stamp.contextTime !== undefined) {
+    const elapsed = Math.max(0, performance.now() - stamp.performanceTime) / 1000;
+    return Math.min(ctx.currentTime, stamp.contextTime + elapsed);
+  }
+  return Math.max(0, ctx.currentTime - (ctx.outputLatency || 0));
+}
 
 type Edits = { theme: ThemeId; loop: boolean; lyrics: Lyrics; about: PhotoType; photo: PhotoEdit; cast: CastEdit; cut: CutId; type: SiteType; vibe: VibeId; effects: boolean; starts: boolean; ends: boolean; text: Letterings; tune: Tune; parts: number; words: Record<string, Partial<Words>>; moved: Record<string, Record<number, number>> };
 const holds = (s: Slide, place: number | null) => place !== null && (s.place === place || !!s.group?.places.includes(place));
@@ -56,7 +67,35 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   const song = useMemo(() => (songs.length && cutting ? assemble(songs, cutting.pieces, cutting.start) : songs[0] ?? null), [songs, cutting]);
   const load = (x: Song) => { setSongs([x]); setCutting(null); setPast([]); setHeld(null); };
   const [error, setError] = useState(""), [reading, setReading] = useState(true), [pick, setPick] = useState<number | null>(null);
-  useEffect(() => { let gone = false; void (async () => { const mine = cast ? await keptSong(film.id) : undefined; try { const s = mine ? await readSong(mine) : await builtIn(); if (!gone) load(s); } catch (e) { setError((e as Error).message); if (mine) await builtIn().then((s) => { if (!gone) load(s); }, () => {}); } if (!gone) setReading(false); })(); return () => { gone = true; }; }, []);
+  const [missingSong, setMissingSong] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    async function restore() {
+      try {
+        const file = cast ? await keptSong(film.id) : undefined;
+        if (gone) return;
+        // Older cast projects use the uploaded filename as their title.
+        if (cast && !file && !/^Character, \d+ /.test(film.title)) {
+          setMissingSong(true);
+          return;
+        }
+        const restored = file ? await readSong(file) : await builtIn();
+        if (!gone) load(restored);
+      } catch (e) {
+        if (!gone) { setError((e as Error).message); setMissingSong(!!cast); }
+      } finally {
+        if (!gone) setReading(false);
+      }
+    }
+    void restore();
+    return () => { gone = true; };
+  }, [film.id]);
+  async function useBuiltIn() {
+    setReading(true);
+    try { load(await builtIn()); setMissingSong(false); setError(""); }
+    catch (e) { setError((e as Error).message); }
+    finally { setReading(false); }
+  }
   // ---------- one reel, or several ----------
   const wanted = cast ? 1 : wantedParts(film.frames, ed.cut, tune.speed), of = cast ? 1 : Math.min(ed.parts || wanted, mostParts(film.frames)), [chosen, setPart] = useState(0), part = Math.min(chosen, of - 1), [drops, setDrops] = useState<Record<number, number>>({});
   const parts = useMemo(() => split(film, of), [film, of]), slotOf = (i: number) => (cast ? `cast:${ed.cast.open}` : shots ? `${ed.about}:${ed.cut}` : of > 1 ? `${ed.type}:${ed.cut}:${i + 1}/${of}` : `${ed.type}:${ed.cut}`), slot = slotOf(part);
@@ -71,7 +110,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
     void (async () => { const all: Shape[] = []; for (let n = 0; n < shots.length; n++) { const img = await createImageBitmap(await (await fetch(smallUrl(film.id, n))).blob()); all.push(shapeOf(img)); img.close(); if (gone) return; } setShapes(all); })().catch(() => { /* without shapes there are simply no automatic match cuts */ });
     return () => { gone = true; };
   }, [film.id, shots]);
-  const plans: Plan[] = useMemo(() => {
+  const drafts: Plan[] = useMemo(() => {
     if (!song || (shots && !shots.length) || (cast && !cast.length)) return []; const extra = { theme: ed.theme, loop: ed.loop };
     if (cast) return [directCast(film, song, spoken(0), ed.cast, sungFrom(ed.lyrics, ed.cast), tune.hand, { loop: ed.loop })];
     if (shots) {
@@ -81,6 +120,17 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
     }
     return series({ ...film, type: ed.type }, song, ed.cut, parts, { speed: tune.speed, linger: tune.linger, hand: tune.hand }, spoken, (i) => ed.moved[slotOf(i)] ?? {}, drops, extra).map((p) => withLyrics(p, ed.lyrics, song));
   }, [film, shapes, ed.cast, ed.theme, ed.loop, ed.lyrics, ed.about, ed.photo, mark.name, song, ed.type, ed.cut, ed.words, ed.starts, ed.ends, ed.moved, parts, drops, tune.speed, tune.linger, tune.hand]);
+  const draft = drafts[part];
+  const autoSync = cast && !ed.lyrics.times.length && ed.cast.first == null && song?.name !== "Built-in track";
+  const vocals = useVocals(autoSync ? song?.buffer : undefined,
+    draft ? Math.max(0, draft.songStart + draft.drop - 2) : 0,
+    draft && song ? Math.min(song.buffer.duration, draft.songStart + draft.endingAt + 2) : 0,
+    ed.lyrics.text);
+  const synced = useMemo(() => vocals.match ? { ...ed.lyrics, times: vocals.match.times, wordTimes: vocals.match.words, lineEnds: vocals.match.ends } : ed.lyrics, [vocals.match, ed.lyrics]);
+  const plans = useMemo(() => {
+    if (!cast || !song || !vocals.match) return drafts;
+    return [directCast(film, song, spoken(0), ed.cast, synced, tune.hand, { loop: ed.loop })];
+  }, [drafts, synced, vocals.match]);
   const plan: Plan | null = plans[part] ?? null;
   // Before the first cut there is one piece, running from where the first reel begins to the end of the song.
   const lead = plans[0]?.songStart ?? 0, early = Math.min(lead, 0), pieces: Piece[] = useMemo(() => cutting?.pieces ?? (base ? [{ ...whole(base)[0], from: Math.max(lead, 0) }] : []), [cutting, base, lead]), origin = plan ? plan.songStart - (cutting ? 0 : Math.max(lead, 0)) : 0;
@@ -93,13 +143,13 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
 
   // ---------- playing ----------
   const canvas = useRef<HTMLCanvasElement>(null), at = useRef(0), touched = useRef(false), live = useRef({ plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast, troupe } }); live.current = { plan, style: { vibe: ed.vibe, tune, mark, text: ed.text, photos: shots, cast, troupe } };
-  const audio = useRef<{ ctx: AudioContext; node: AudioBufferSourceNode | null; from: number; buffer: AudioBuffer | null } | null>(null);
+  const audio = useRef<{ ctx: AudioContext; node: AudioBufferSourceNode | null; from: number; start: number; buffer: AudioBuffer | null } | null>(null);
   const [playing, setPlaying] = useState(false), playingRef = useRef(false), [shown, setShown] = useState(0);
   const quiet = () => { const a = audio.current; if (a?.node) { a.node.onended = null; try { a.node.stop(); } catch { /* already ended */ } a.node = null; } };
-  function sound(t: number) { const a = audio.current; if (!a) return; quiet(); a.from = a.ctx.currentTime - t; if (a.buffer && t < a.buffer.duration) { a.node = a.ctx.createBufferSource(); a.node.buffer = a.buffer; a.node.connect(a.ctx.destination); a.node.start(0, t); } }
+  function sound(t: number) { const a = audio.current; if (!a) return; quiet(); a.from = a.ctx.currentTime - t; a.start = t; if (a.buffer && t < a.buffer.duration) { a.node = a.ctx.createBufferSource(); a.node.buffer = a.buffer; a.node.connect(a.ctx.destination); a.node.start(0, t); } }
   function pause() { quiet(); playingRef.current = false; setPlaying(false); }
   async function play() {
-    if (!plan) return; const a = (audio.current ??= { ctx: new AudioContext({ sampleRate: 48_000 }), node: null, from: 0, buffer: null });
+    if (!plan) return; const a = (audio.current ??= { ctx: new AudioContext({ sampleRate: 48_000 }), node: null, from: 0, start: 0, buffer: null });
     await a.ctx.resume(); if (!touched.current || at.current > plan.duration - .1) at.current = 0; touched.current = true;
     a.buffer = mixed.current?.plan === plan ? mixed.current.buffer : await mix(plan, song, ed.effects); sound(at.current); playingRef.current = true; setPlaying(true);
   }
@@ -118,7 +168,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
     const lost = new Set<number>(); let ready = false; void loadFonts().then(() => { ready = true; });
     const tick = () => {
       id = requestAnimationFrame(tick); const { plan, style } = live.current; if (!plan || !ready) return;
-      if (playingRef.current && audio.current) { at.current = audio.current.ctx.currentTime - audio.current.from; if (at.current >= plan.duration) { at.current = 0; sound(0); } setShown(at.current); }
+      if (playingRef.current && audio.current) { at.current = Math.max(audio.current.start, audibleTime(audio.current.ctx) - audio.current.from); if (at.current >= plan.duration) { at.current = 0; sound(0); } setShown(at.current); }
       const t = at.current; if (frames.waiting < 10) for (let j = 0; j < 20; j++) for (const n of framesFor(plan, t + j / 30, 3, style.tune.blur)) if (frames.waiting < 14) frames.want(n).catch(() => {});
       // Groups need many pictures at once, so fetch those early.
       if (plan.slides && frames.waiting < 4) { const n = plan.slides.filter((s) => s.group).flatMap((s) => picturesFor(plan, s, 0)).find((n) => !frames.get(n) && !lost.has(n)); if (n !== undefined) frames.want(n).catch(() => lost.add(n)); }
@@ -147,13 +197,18 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
   };
 
   // ---------- song and saving ----------
-  async function choose(file?: File) { if (!file) return; setReading(true); setError(""); try { load(await readSong(file)); if (cast) void keepSong(film.id, file); setDrops({}); change({ lyrics: { ...ed.lyrics, times: [] } }); } catch (e) { setError((e as Error).message); } setReading(false); }
+  async function choose(file?: File) { if (!file) return; setReading(true); setError(""); try { load(await readSong(file)); if (cast) void keepSong(film.id, file); setDrops({}); if (!missingSong || file.name.replace(/\.[^.]+$/, "").trim().slice(0, 60) !== film.title) change({ lyrics: { ...ed.lyrics, times: [], offset: 0 }, cast: { ...ed.cast, first: null } }); setMissingSong(false); } catch (e) { setError((e as Error).message); } setReading(false); }
   const setDrop = (t: number) => { if (!song) return; const step = 30 / song.bpm, drop = song.firstBeat + Math.max(Math.round((t - song.firstBeat) / step), 0) * step; if (part) setDrops({ ...drops, [part]: drop }); else if (cutting) setCutting({ ...cutting, start: drop - plan!.drop }); else setSongs([{ ...song, drop }]); };
   /** Changes the pieces and takes everything that was timed to the song along with them. */
   function recut(next: Piece[], list = songs) {
     if (!base || (list === songs && JSON.stringify(next) === JSON.stringify(pieces))) return; const old = cutting?.pieces ?? whole(base), end = lengthOf(next), follow = (t: number) => { const a = toSource(old, t); return toEdited(next, { ...a, at: a.at * list[a.song].buffer.duration / songs[a.song].buffer.duration }) ?? Math.min(t, end); };
     setSongs(list);
-    setPast((p) => [...p.slice(-40), { cut: cutting, songs, times: ed.lyrics.times, drops }]); setCutting({ pieces: next, start: cutting?.start ?? early }); setDrops(Object.fromEntries(Object.entries(drops).map(([k, t]) => [k, follow(t)]))); if (ed.lyrics.times.length) change({ lyrics: { ...ed.lyrics, times: ed.lyrics.times.map(follow) } });
+    setPast((p) => [...p.slice(-40), { cut: cutting, songs, times: ed.lyrics.times, drops }]); setCutting({ pieces: next, start: cutting?.start ?? early }); setDrops(Object.fromEntries(Object.entries(drops).map(([k, t]) => [k, follow(t)]))); if (ed.lyrics.times.length) change({ lyrics: { ...ed.lyrics, times: ed.lyrics.times.map(t => {
+      if (t === UNSUNG) return UNSUNG;
+      const source = toSource(old, t);
+      const at = source.at * list[source.song].buffer.duration / songs[source.song].buffer.duration;
+      return next.some(piece => piece.song === source.song && at >= piece.from && at < piece.to) ? follow(t) : UNSUNG;
+    }) } });
   }
   /** Reads more songs and puts each one on the timeline, at the playhead or in place of the piece being edited. */
   async function addSongs(files: File[], swap: Piece | null = null) {
@@ -258,13 +313,15 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
           <p className="track">{reading ? "Listening for the beat" : song?.name}{song && !reading && <span>{Math.round(song.bpm)} BPM</span>}</p>
           {song && <div className="wave"><svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={`M0 100${peaks.map((p, i) => `L${i} ${100 - p * 92}`).join("")}L${peaks.length} 100Z`} /></svg>{cutting && startsOf(pieces).slice(1).map((t) => <u key={t} style={{ left: `${t / song.buffer.duration * 100}%` }} />)}{plan && <s style={{ left: `${Math.max(plan.songStart, 0) / song.buffer.duration * 100}%`, width: `${(Math.min(plan.songStart + plan.duration, song.buffer.duration) - Math.max(plan.songStart, 0)) / song.buffer.duration * 100}%` }} />}<i style={{ left: `${dropAt * ENERGY_RATE / peaks.length * 100}%` }} /><input type="range" min={0} max={song.buffer.duration} step={.1} value={dropAt} onChange={(e) => setDrop(+e.target.value)} aria-label="Where the song drops" aria-valuetext={clock(dropAt)} /></div>}
           {song && <p className="hint">{of > 1 ? `Part ${part + 1}` : cast ? "The first scene" : shots ? "The first photo" : "The world"} opens at {clock(dropAt)}. Drag the red line to move it.{plan && (song.buffer.duration < plan.duration ? ` The song is only ${clock(song.buffer.duration)} long, so the end of the reel is quiet. Pick a shorter length, or repeat a piece of the song on the timeline.` : ` The reel uses the shaded part, ${clock(plan.songStart)} to ${clock(plan.songStart + plan.duration)}.`)}</p>}
-          <label className="plain file">Use your own song<input type="file" accept="audio/*,video/*,.mov,.mkv" title="A song, or a video to take the sound from" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></label>
+          {missingSong && <p className="hint" role="status">The original song is unavailable in this browser. Select the original audio or video to restore it, or choose the built-in track.</p>}
+          {missingSong && <button className="plain" disabled={reading} onClick={() => void useBuiltIn()}>Use built-in track</button>}
+          <label className="plain file">{missingSong ? "Select song file" : "Use your own song"}<input disabled={reading} type="file" accept="audio/*,video/*,.mov,.mkv" title="A song, or a video to take the sound from" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} /></label>
           {plan && song && <button className="plain" onClick={() => { hold(toSource(pieces, Math.max(shown + origin, 0)).id); show("scenes"); }}>Cut or trim the song</button>}
           <label className="check"><input type="checkbox" checked={ed.effects} onChange={(e) => change({ effects: e.target.checked })} />Add hits and whooshes</label>
         </div>
         <fieldset className="vibes"><legend>Look</legend>{VIBES.map((v) => <label key={v.id} title={v.about}><input type="radio" name="vibe" checked={ed.vibe === v.id} onChange={() => change({ vibe: v.id })} /><span>{(shots || cast) && v.id === "clean" ? "Untouched" : v.name}</span></label>)}</fieldset>
         {!cast && <fieldset className="vibes"><legend>Theme</legend>{THEMES.map((x) => <label key={x.id} title={x.about}><input type="radio" name="theme" checked={ed.theme === x.id} onChange={() => { change({ theme: x.id, vibe: x.id === "plain" ? "cinema" : THEME[x.id].vibe }); touched.current = false; }} /><span>{x.name}</span></label>)}</fieldset>}
-        <details id="lyrics" open={cast ? true : undefined}><summary>Lyrics on the beat</summary>{plan && song && <><LyricsPanel value={ed.lyrics} change={(x) => change({ lyrics: { ...ed.lyrics, ...x } })} times={cast ? lineTimes(sungFrom(ed.lyrics, ed.cast), plan, song, LINE) : lineTimes(ed.lyrics, plan, song)} first={cast ? sungFrom(ed.lyrics, ed.cast).times.filter((t) => t === UNSUNG).length : 0} start={() => { seek(Math.max(plan.drop - 2, 0)); void play(); }} now={() => (audio.current ? audio.current.ctx.currentTime - audio.current.from : 0) + plan.songStart} stop={pause} jump={(x) => { if (playing) pause(); seek(Math.min(Math.max(x - plan.songStart + .5, 0), plan.duration - .1)); }} />
+        <details id="lyrics" open={cast ? true : undefined}><summary>Lyrics on the beat</summary>{plan && song && <>{vocals.status && <p role="status" className="hint">{vocals.status}</p>}{cast && !ed.lyrics.times.length && ed.lyrics.text.trim() && <label className="check"><input type="checkbox" checked={ed.cast.first == null} onChange={e => act({ first: e.target.checked ? null : 0 })} />Auto-sync to vocals</label>}<LyricsPanel matched={!!vocals.match || !!vocals.pending} value={ed.lyrics} change={(x) => change({ lyrics: { ...ed.lyrics, ...x } })} times={cast ? lineTimes(sungFrom(synced, ed.cast), plan, song, LINE) : lineTimes(ed.lyrics, plan, song)} first={cast ? Math.min(firstSung(sungFrom(synced, ed.cast).times), Math.max(lineTimes(ed.lyrics, plan, song).length - 1, 0)) : 0} start={() => { seek(Math.max(plan.drop - 2, 0)); void play(); }} now={() => playingRef.current && audio.current?.node ? Math.max(audio.current.start, audibleTime(audio.current.ctx) - audio.current.from) + plan.songStart : NaN} stop={pause} jump={(x) => { if (playing) pause(); seek(Math.min(Math.max(x - plan.songStart, 0), plan.duration - .1)); }} />
           {ed.lyrics.text.trim() && <details><summary>Style the lyrics</summary><TextStyle back={null} value={ed.text.lyrics} change={(x) => change({ text: { ...ed.text, lyrics: { ...ed.text.lyrics, ...x } } })} /></details>}</>}</details>
         <details><summary>Page name</summary><div className="group">
           <input value={mark.name} maxLength={40} placeholder="@yourpage" onChange={(e) => setMark({ ...mark, name: e.target.value })} aria-label="Page name shown on the reel" spellCheck={false} />
@@ -276,9 +333,10 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
         <button className="reset" onClick={() => { change({ cast: { ...AS_CAST, open: ed.cast.open, seconds: ed.cast.seconds, does: ed.cast.does, face: ed.cast.face }, photo: { ...AS_SHOT, seconds: ed.photo.seconds, each: Object.fromEntries(Object.entries(ed.photo.each).flatMap(([n, o]) => (o.say ? [[n, { say: o.say }]] : []))) }, tune: GENTLE, text: FRESH, theme: "plain", loop: false, starts: true, ends: true, parts: 0, words: { ...ed.words, [slot]: {} }, moved: { ...ed.moved, [slot]: {} } }); setDrops({}); open(0); }}>Go back to the automatic edit</button>
         </div>
         <div className="save">
+          {vocals.pending && <p className="hint" role="status">Syncing lyrics before export…</p>}
           {saving !== null ? <><progress value={saving} max={1} aria-label="Saving" /><button className="plain" onClick={() => { cancel.current = true; }}>Cancel, {Math.round(saving * 100)}% saved</button></>
-            : of > 1 ? <><button className="go" disabled={!plan} onClick={() => save(true, every)}>Save all {of} parts</button><button className="plain" disabled={!plan} onClick={() => save(true, [part])}>Save part {part + 1} only</button><button className="plain" disabled={!plan} onClick={() => save(false, every)}>Save all without the song</button></>
-            : <><button className="go" disabled={!plan} onClick={() => save(true, [0])}>Save reel</button><button className="plain" disabled={!plan} onClick={() => save(false, [0])}>Save without the song</button></>}
+            : of > 1 ? <><button className="go" disabled={!plan || vocals.pending} onClick={() => save(true, every)}>Save all {of} parts</button><button className="plain" disabled={!plan || vocals.pending} onClick={() => save(true, [part])}>Save part {part + 1} only</button><button className="plain" disabled={!plan || vocals.pending} onClick={() => save(false, every)}>Save all without the song</button></>
+            : <><button className="go" disabled={!plan || vocals.pending} onClick={() => save(true, [0])}>Save reel</button><button className="plain" disabled={!plan || vocals.pending} onClick={() => save(false, [0])}>Save without the song</button></>}
           {saved.length > 0 && <div className="hint" role="status">{saved.map((s) => <p key={s.url}><a href={s.url} download>Download {s.name}</a>{s.start !== null && `. In Instagram, start the song at ${clock(s.start)}.`}</p>)}<p>Saved in {saved[0].path.replace(/[\\/][^\\/]+$/, "")}</p></div>}
           {error && <p className="bad" role="alert">{error}</p>}
         </div>
@@ -297,7 +355,7 @@ export function Editor({ film, grown }: { film: Film; grown: (f: Film) => void }
             <div className="black" style={{ flexGrow: plan.duration - plan.endingAt }}><span>{ed.ends && words.ending}</span></div>
           </>} />}
         {base && pieces.some((x) => x.id === held) ? <PiecePanel key={held} piece={pieces.find((x) => x.id === held)!} pieces={pieces} songs={songs} reading={reading} swap={(f) => void addSongs(f, pieces.find((x) => x.id === held))} match={(on) => void match(pieces.find((x) => x.id === held)!.song, on)} onBeat={onBeat} index={pieces.findIndex((x) => x.id === held)} of={pieces.length} done={() => setHeld(null)} change={(x) => recut(pieces.map((q) => (q.id === x.id ? x : q)))} listen={() => { const i = pieces.findIndex((x) => x.id === held); seek(Math.min(Math.max(startsOf(pieces)[i] - origin - .8, 0), plan.duration - 1)); if (!playing) void play(); }} />
-        : <>        {cast ? <CastPanel film={film} edit={ed.cast} change={act} acts={acts?.list ?? []} lyrics={ed.lyrics} pick={pick} setPick={goAct} grown={grown} say={setError} write={() => { show("song"); setTimeout(() => { const d = document.getElementById("lyrics") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "nearest" }); d.querySelector("textarea")?.focus(); } }); }} /> : shots ? <Tray style={() => { setTab("words"); setTimeout(() => { const d = document.getElementById("photo-words") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary")?.focus({ preventScroll: true }); } }); }} film={film} edit={ed.photo} change={adjust} pick={pick} setPick={(i) => { setHeld(null); setPick(i); const s = i !== null && cells?.find((s) => holds(s, i)); if (s) { if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); } }} grown={grown} shapes={shapes} grouped={!!cells?.find((s) => holds(s, pick))?.group} left={(plan as Plan & { left?: number }).left ?? 0} say={setError} /> : <>
+        : <>        {cast ? <CastPanel film={film} edit={ed.cast} change={act} acts={acts?.list ?? []} lyrics={synced} pick={pick} setPick={goAct} grown={grown} say={setError} write={() => { show("song"); setTimeout(() => { const d = document.getElementById("lyrics") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "nearest" }); d.querySelector("textarea")?.focus(); } }); }} /> : shots ? <Tray style={() => { setTab("words"); setTimeout(() => { const d = document.getElementById("photo-words") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary")?.focus({ preventScroll: true }); } }); }} film={film} edit={ed.photo} change={adjust} pick={pick} setPick={(i) => { setHeld(null); setPick(i); const s = i !== null && cells?.find((s) => holds(s, i)); if (s) { if (playing) pause(); seek((Math.max(s.start, plan.drop) + Math.min(s.end, plan.endingAt)) / 2); } }} grown={grown} shapes={shapes} grouped={!!cells?.find((s) => holds(s, pick))?.group} left={(plan as Plan & { left?: number }).left ?? 0} say={setError} /> : <>
         <div className="sheet">
           {Array.from({ length: sheet }, (_, i) => <img key={i} src={thumbUrl(film.id, Math.round(i / (sheet - 1) * (film.frames - 1)))} alt="" decoding="async" />)}
           {of > 1 && <><i className="off" style={{ left: 0, width: `${parts[part].from / film.frames * 100}%` }} /><i className="off" style={{ right: 0, width: `${(1 - (parts[part].to + 1) / film.frames) * 100}%` }} /></>}

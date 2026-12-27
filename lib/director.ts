@@ -13,7 +13,7 @@ export type Key = { t: number; f: number; v: number };
 export type Shot = { start: number; end: number; enter: "drop" | "cut"; drift: number; keys: Key[] };
 /** A scene the scroll slows down for. */
 export type Stop = { start: number; end: number; from: number; to: number };
-export type Text = { role: "first" | "second" | "ending" | "link" | "lyric" | "caption"; text: string; start: number; end: number; style: "type" | "rise" | "slam" | "window";
+export type Text = { hidden?: boolean; cue?: number; wordStarts?: number[]; role: "first" | "second" | "ending" | "link" | "lyric" | "caption"; text: string; start: number; end: number; style: "type" | "rise" | "slam" | "window";
   /** Height on screen, from 0 at the top to 1. */
   y: number;
   /** For sung lines: how they arrive, and the time between words. */
