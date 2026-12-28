@@ -1,6 +1,6 @@
 # Dropcut
 
-Paste a website link, drop in photos and video clips, or bring your own cartoon character, and get a 1080x1920 Instagram reel, cut to a song.
+Paste a website link, drop in photos and video clips, bring your own cartoon character, or just type some words, and get a 1080x1920 Instagram reel, cut to a song.
 
     npm install
     npm run dev      # http://localhost:5230
@@ -19,9 +19,13 @@ Character reels take pictures of one character (one is enough, up to 40), a song
 
 Website reels can have a character in them too. Turn on "My character walks through it" and pick one: they walk or ride from scene to scene, stop, look, and react to the colours of the site and any lyrics. It is off unless you turn it on, and each scene can be changed or left without them.
 
+Lyrics reels need only a song and its words. There are five styles (loud poster, night lights, notebook, typewriter and film titles), and each line is laid out to fill the screen. Pick a line on the timeline to change how it moves or which word stands out. Lines are synced to the vocals, or can be tapped in.
+
+Chat reels tell a story in texts. Write one message on each row, like `Maya: are you up`. "Me" is you, `[Tuesday, 2:14 AM]` makes a note in the middle, and `...` shows somebody typing and stopping. Every message lands on the beat, and the chat sets the length, up to a minute. Messages, reactions and speed can be changed in the editor. The words of both kinds are kept in your browser, not in `library/`.
+
 Photo and character reels can be any length from 15 seconds to 1 minute, and use the same length of the song.
 
-Both kinds of reel can use:
+Website and photo reels can use all of these. The others can use all but the themes, and chats have no lyrics:
 
 - **Themes**: 90s camcorder, concert ticket, scrapbook or album booklet, each with its own opening, ending, fonts and transitions.
 - **Lyrics**: paste the lines, then tap along once to time them.
@@ -50,6 +54,8 @@ The editor fits phone screens, but `npm run dev` only answers this computer.
 | `lib/cutout.ts`, `lib/puppet.ts` | Cutting a character out, finding the face, and making it move |
 | `lib/host.ts`, `lib/walker.ts` | A character walking through a website: where they stop, how they react, how they are lit |
 | `lib/places.ts`, `lib/theatre.ts` | The fourteen places and weather, and the camera, words, opening and ending |
+| `lib/verse.ts` | Lyrics reels: the styles, their colours, and how lines move |
+| `lib/chat.ts` | Chat reels: how a chat is read, its timing, and how the phone looks |
 | `lib/lyrics.ts` | Where lyric lines go and how long they stay |
 | `lib/clip.ts` | How video clips are read, and their longest length |
 | `lib/render.ts` | Colour looks, effects, text style and motion |

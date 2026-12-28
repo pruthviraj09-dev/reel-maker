@@ -3,6 +3,8 @@ export const FPS = 30;
 export const SAMPLE = 6;
 export const SITE_TYPES = ["song", "artist", "album", "solo", "fan"] as const;
 export type SiteType = (typeof SITE_TYPES)[number];
+export const DRAWN_KINDS = ["lyrics", "chat"] as const;
+export type DrawnKind = (typeof DRAWN_KINDS)[number];
 export const PHOTO_KINDS = ["moments", "trip", "artist", "fan", "work"] as const;
 export type PhotoType = (typeof PHOTO_KINDS)[number];
 /** Its size, and the point that should stay in view, from 0 to 1. */
@@ -27,6 +29,8 @@ export type Film = {
   photos?: Photo[]; about?: PhotoType;
   /** Only for a character: every picture of them, cut out of its background. */
   cast?: Pose[];
+  /** Only for reels that are drawn from words alone. `song` is the name of the song that was chosen, if any. */
+  drawn?: DrawnKind; song?: string;
 };
 export type FilmSummary = Omit<Film, "looks" | "scroll">;
 export const isActive = (f: FilmSummary) => ["queued", "opening", "scouting", "filming"].includes(f.status);

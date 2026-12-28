@@ -2,6 +2,7 @@ import { thumbUrl, poseThumb, isActive, type FilmSummary } from "@/lib/types";
 
 /** The film laid out as a strip of negatives. Slots fill in while it is being filmed. */
 export function Strip({ film, count }: { film: FilmSummary; count: number }) {
+  if (film.drawn) { const words = film.title.split(/\s+/).slice(0, 7); return <div className={`strip said ${film.drawn}`} aria-hidden="true">{words.map((w, i) => <span key={i}>{w}</span>)}</div>; }
   if (film.photos || film.cast) count = Math.min(count, Math.max(film.frames, 1));
   const total = film.status === "done" ? film.frames : Math.max(film.total, 1), shown = film.status === "scouting" ? 0 : film.frames;
   return (

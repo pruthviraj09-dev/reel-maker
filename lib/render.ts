@@ -10,6 +10,8 @@ import type { PageMark, Tune } from "./tune.ts";
 import type { Troupe } from "./puppet.ts";
 import { Theatre } from "./theatre.ts";
 import { Walker } from "./walker.ts";
+import { drawVerse, groundAt, lettered, verseText } from "./verse.ts";
+import { drawChat, SKINS } from "./chat.ts";
 import { clipUrl, FPS, frameUrl, smallUrl, type Photo, type Pose } from "./types.ts";
 
 export type VibeId = "cinema" | "dream" | "night" | "clean";
@@ -135,6 +137,15 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.sum); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, made); gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade); return true;
   }
 
+  private board: CanvasRenderingContext2D | null = null;
+  /** The same, for reels made only of words. */
+  private show(plan: Plan, t: number, style: Style) {
+    if (!this.board) { const c = document.createElement("canvas"); c.width = this.w; c.height = this.h; this.board = c.getContext("2d", { alpha: false })!; } const { gl, board } = this, b = plan.board!; if (b.kind === "verse") drawVerse(board, this.w, this.h, plan, b, style.text.lyrics, t); else drawChat(board, this.w, this.h, plan, b, t);
+    gl.bindTexture(gl.TEXTURE_2D, this.sum); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, board.canvas); gl.generateMipmap(gl.TEXTURE_2D); gl.useProgram(this.grade); return true;
+  }
+  /** Words on a coloured ground take their colour and font from it, unless somebody has chosen their own. */
+  private suit(plan: Plan, L: Lettering, t: number) { const b = plan.board; return !b ? L : b.kind === "verse" ? verseText(plan, b, L, t) : lettered(L, SKINS[b.skin].font, SKINS[b.skin].ink); }
+
   /** Draws the reel at time t. `pic` returns a filmed frame, or null if it isn't loaded. */
   draw(plan: Plan, style: Style, t: number, pic: (n: number) => ImageBitmap | null, detail = 6) {
     const { ctx, w, h } = this, { mark, text } = style, theme = plan.theme, left = 1 - t / LOOP;
@@ -143,7 +154,7 @@ export class Renderer {
       this.paint(plan, style, plan.duration + t, pic, detail); if (this.last.width !== w) { this.last.width = w; this.last.height = h; } this.last.getContext("2d")!.drawImage(this.canvas, 0, 0);
       this.paint(plan, style, t, pic, detail); ctx.globalAlpha = left * left * (3 - 2 * left); ctx.drawImage(this.last, 0, 0); ctx.globalAlpha = 1;
     } else this.paint(plan, style, t, pic, detail);
-    const L = { opening: dressed(text.opening, theme, "opening"), ending: dressed(text.ending, theme, "ending"), lyric: dressed(text.lyrics, theme, "lyrics"), caption: dressed(text.captions, theme, "lyrics") };
+    const L = { opening: this.suit(plan, dressed(text.opening, theme, "opening"), t), ending: this.suit(plan, dressed(text.ending, theme, "ending"), t), lyric: dressed(text.lyrics, theme, "lyrics"), caption: dressed(text.captions, theme, "lyrics") };
     for (const x of plan.texts) if (x.style !== "window" && !x.world && !x.hidden && t >= x.start && t < x.end) { if (x.role === "lyric") this.sing(x, t, plan, L.lyric); else if (x.role === "caption") this.sing(x, t, plan, x.look ? dressed(x.look, theme, "lyrics") : L.caption); else this.write(x, t, plan, x.role === "first" || x.role === "second" ? L.opening : L.ending); }
     if (plan.tag) this.tag(plan, t);
     if (mark.name.trim()) this.sign(mark, t, plan);
@@ -156,7 +167,7 @@ export class Renderer {
     // Starting the 3D stage mid-frame can blank the picture, so have it ready first.
     if (plan.cut === "twist") this.stage ??= new Stage3D(this.glc, w, h);
     if (now) {
-      const list = plan.slides || plan.acts ? [] : shutter(plan, plan.loop ? over : t, detail, tune.blur).flatMap(({ n, weight }) => { const img = pic(n); return img ? [{ img, weight }] : []; }), laid = plan.acts ? this.play(plan, plan.loop ? over : t, style) : !!plan.slides && this.lay(plan, t, tune.blur, pic, photos ?? []);
+      const list = plan.slides || plan.acts || plan.board ? [] : shutter(plan, plan.loop ? over : t, detail, tune.blur).flatMap(({ n, weight }) => { const img = pic(n); return img ? [{ img, weight }] : []; }), laid = plan.board ? this.show(plan, plan.loop ? over : t, style) : plan.acts ? this.play(plan, plan.loop ? over : t, style) : !!plan.slides && this.lay(plan, t, tune.blur, pic, photos ?? []);
       // If the preview is still loading, hold the last picture instead of going black.
       if (list.length || laid || this.exposed) {
         drawn = true;
@@ -166,11 +177,11 @@ export class Renderer {
         const lean = riding ? Math.sin(since / plan.beat * Math.PI / 8) * clamp((now.speed - 1) / 5) * .02 * tune.lean : 0;
         set("shape", w / h); set("rot", lean); set("zoom", 1.004 + Math.abs(lean) * 1.8 + hit * .2 + pulse * .012); set("gain", 1 + pulse * .1);
         set("push", hit * .3 + clamp((now.speed - 3) / 80, 0, .06) * tune.blur); set("split", hit * .022); set("flash", since >= 0 && plan.drop ? Math.exp(-since * 8) * .8 * tune.punch : 0);
-        set("dim", themed || plan.acts ? 0 : plan.loop && end >= 0 ? (plan.outro ? .42 * out3(end / .9) : 0) : plan.cut === "wall" ? .56 * (since < 0 ? 1 - into(clamp((since + .3) / .3)) : plan.outro ? out3(end / .5) : 0) : plan.cut === "dare" && plan.outro && end > 0 ? .42 * out3(end / .9) : plan.cut === "twist" && t < plan.turn ? .22 : 0); set("seed", Math.floor(t * 24) * 7.13 % 91);
+        set("dim", themed || plan.acts || plan.board ? 0 : plan.loop && end >= 0 ? (plan.outro ? .42 * out3(end / .9) : 0) : plan.cut === "wall" ? .56 * (since < 0 ? 1 - into(clamp((since + .3) / .3)) : plan.outro ? out3(end / .5) : 0) : plan.cut === "dare" && plan.outro && end > 0 ? .42 * out3(end / .9) : plan.cut === "twist" && t < plan.turn ? .22 : 0); set("seed", Math.floor(t * 24) * 7.13 % 91);
         gl.uniform2f(u.shift, Math.sin(since * 61) * hit * .008, Math.cos(since * 53) * hit * .008);
         ["contrast", "sat", "warm", "lift", "glow", "grain", "vig"].forEach((k, i) => set(k, g[i])); set("tape", tapeNoise(plan, t));
         gl.drawArrays(gl.TRIANGLES, 0, 3); if (!themed) this.compose(plan, t);
-        if (tune.bar && riding && !plan.slides && !plan.acts && !themed) this.scrollBar(plan, t, now.frame);
+        if (tune.bar && riding && !plan.slides && !plan.acts && !plan.board && !themed) this.scrollBar(plan, t, now.frame);
       }
     }
     if (themed) dress(ctx, drawn ? this.glc : null, plan, t);
@@ -252,8 +263,8 @@ export class Renderer {
     // A slow drift: one lap takes about 20 seconds, and a short reel gets a smaller lap instead of a faster one.
     // Whole laps, so the name is back where it began when the reel starts again.
     const laps = Math.max(1, Math.round(length / 20)), reach = Math.min(1, length / laps / 20), side = Math.min(w * .28, w * .46 - wide / 2) * reach;
-    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), own = plan.acts || plan.host ? this.clear(plan, t, still) + (still ? 0 : .012 * Math.sin(a * 3 + 1)) : null, y = own !== null ? h * own : still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
-    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.globalAlpha = .3 + .65 * clamp(m.strength); ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = 12 * k; ctx.fillStyle = "#fff"; ctx.fillText(name, x, y); ctx.restore();
+    const x = still ? 60 * k : (w - wide) / 2 + side * Math.sin(a * laps + .7), own = plan.acts || plan.host || plan.board ? this.clear(plan, t, still) + (still ? 0 : .012 * Math.sin(a * 3 + 1)) : null, y = own !== null ? h * own : still ? h * .8 : h * (.6 + .14 * reach * Math.sin(a * Math.max(laps - 1, 1) + 2.4));
+    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.globalAlpha = .3 + .65 * clamp(m.strength); const b = plan.board; ctx.shadowColor = b ? "transparent" : "rgba(0,0,0,.8)"; ctx.shadowBlur = 12 * k; ctx.fillStyle = !b ? "#fff" : b.kind === "verse" ? groundAt(plan, b, t).ink : SKINS[b.skin].ink; ctx.fillText(name, x, y); ctx.restore();
   }
 
   /** A height that keeps the page name off a character's face and out of the lyrics. */
@@ -322,7 +333,7 @@ export class Renderer {
       size = 44 * Math.min(L.size, 1.3); const css = () => LINK.replace("1px", `${size * k}px`); font(size, css()); if (wide(text) > Math.min(800, wide0) * k) { size *= Math.min(800, wide0) * k / wide(text); font(size, css()); }
       const e = out3(since / .5), tw = wide(text), at = x0(tw), y = where + (1 - e) * 24 * k; ctx.globalAlpha = e * clamp(left / .15); strip(text, y, ctx.globalAlpha); shade(true); ctx.fillText(text, at, y); shade(false); if (!L.mark) ctx.fillRect(at, where + 40 * k, tw * e, 3 * k);
     } else {
-      const opening = x.role === "first" || x.role === "second", tight = plan.cut === "twist" && x.role !== "first"; size = (opening ? (text.length > 34 ? 88 : loud ? 112 : 104) : loud ? 96 : 80) * L.size * F.scale; font(size);
+      const opening = x.role === "first" || x.role === "second", tight = plan.cut === "twist" && x.role !== "first"; size = (opening ? (text.length > 34 ? 88 : loud ? 112 : 104) : loud ? 96 : 80) * (plan.board ? (plan.board.kind === "verse" ? 1.6 : 1.15) : 1) * L.size * F.scale; font(size);
       if (tight && wide(text) > 900 * k) { size *= 900 * k / wide(text); font(size); }
       const room = themed ? THEME[plan.theme as Exclude<ThemeId, "plain">].tall : 1300; let lines = this.wrap(text, (tight ? 940 : wide0) * k);
       // Words that run too long for the card get smaller until they fit on it.
@@ -383,5 +394,5 @@ export function shutter(plan: Plan, t: number, detail: number, blur = .75) {
 }
 /** Every picture needed to draw one moment, counting the end of the reel while it lingers under the start. */
 export const framesFor = (plan: Plan, t: number, detail = 6, blur = .75): number[] => (plan.loop && t >= 0 && t < LOOP ? [...needed(plan, t, detail, blur), ...needed(plan, plan.slides ? plan.duration + t : plan.duration - .002, detail, blur)] : needed(plan, t, detail, blur));
-const needed = (plan: Plan, t: number, detail: number, blur: number) => { if (plan.acts) return []; if (!plan.slides) return shutter(plan, t, detail, blur).map((x) => x.n); if (t >= plan.duration && !plan.loop) return []; const { now, before } = slidesAt(plan, t); return [now, ...(before ? [before] : [])].flatMap((s) => picturesFor(plan, s, t)); };
+const needed = (plan: Plan, t: number, detail: number, blur: number) => { if (plan.acts || plan.board) return []; if (!plan.slides) return shutter(plan, t, detail, blur).map((x) => x.n); if (t >= plan.duration && !plan.loop) return []; const { now, before } = slidesAt(plan, t); return [now, ...(before ? [before] : [])].flatMap((s) => picturesFor(plan, s, t)); };
 export const frameCount = (plan: Plan) => Math.round(plan.duration * FPS);

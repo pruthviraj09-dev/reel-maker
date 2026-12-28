@@ -1,7 +1,7 @@
 import { mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MOST_PHOTOS } from "../photos.ts";
-import { CAST_LENGTHS, DEFAULT_CAST_LENGTH, MOST_POSES, PHOTO_KINDS, SITE_TYPES, type Film, type Photo, type Pose } from "../types.ts";
+import { CAST_LENGTHS, DEFAULT_CAST_LENGTH, DRAWN_KINDS, MOST_POSES, PHOTO_KINDS, SITE_TYPES, type Film, type Photo, type Pose } from "../types.ts";
 import { shoot } from "./film.ts";
 
 export const LIBRARY = join(process.cwd(), "library");
@@ -60,6 +60,12 @@ export async function addPhotos(b: Record<string, unknown>) {
 export async function addCast(b: Record<string, unknown>) {
   await studio.ready; const now = Date.now();
   const f: Film = { id: `cast-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: CAST_LENGTHS.find(length => length === Number(b.seconds)) ?? DEFAULT_CAST_LENGTH, status: "done", message: "Done", frames: 0, total: 0, title: String(b.title ?? "").trim().slice(0, 60) || `Character, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], cast: [] };
+  studio.films.set(f.id, f); await save(f); return f;
+}
+/** A reel made only of words. The words and the song stay in the browser. */
+export async function addDrawn(b: Record<string, unknown>) {
+  await studio.ready; const now = Date.now(), drawn = DRAWN_KINDS.find((x) => x === b.kind); if (!drawn) return null; const text = (x: unknown) => String(x ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 60);
+  const f: Film = { id: `${drawn}-${now.toString(36)}`, url: "", type: "song", layout: "phone", click: "", hide: "", seconds: CAST_LENGTHS.find((length) => length === Number(b.seconds)) ?? DEFAULT_CAST_LENGTH, status: "done", message: "Done", frames: 1, total: 1, title: text(b.title) || `${drawn === "chat" ? "Chat" : "Lyrics"}, ${new Date(now).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, created: now, reachedEnd: true, looks: [], scroll: [], notes: [], drawn, ...(text(b.song) ? { song: text(b.song) } : {}) };
   studio.films.set(f.id, f); await save(f); return f;
 }
 let turn: Promise<unknown> = Promise.resolve();

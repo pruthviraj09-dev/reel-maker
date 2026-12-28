@@ -49,6 +49,15 @@ export const PHOTO_IDEAS: Record<PhotoType, Ideas> = {
   },
 };
 
+export const VERSE_IDEAS: Ideas = {
+  openings: [["read this", "with the sound on"], ["the line", "everyone skips"], ["whoever wrote this", "was not okay"], ["this verse", "found me at 2am"], ["you've sung it", "but have you read it"], ["headphones", "now"], ["for the one", "who needs this line"], ["just the words", "that's enough"]],
+  endings: ["which line got you", "send this to them", "play it again", "which song next", "save it for tonight", "you know who this is about"],
+};
+export const CHAT_IDEAS: Ideas = {
+  openings: [["i should have", "gone to sleep"], ["it's 2am", "and then this"], ["wait for", "the last message"], ["don't open it", "i opened it"], ["one text", "changed the week"], ["pov", "your phone lights up"], ["we hadn't talked", "in eight months"], ["read it", "to the end"]],
+  endings: ["would you reply", "part two?", "send this to them", "what would you say", "to be continued", "tag who'd say this"],
+};
+
 export const CAST_IDEAS: Ideas = {
   openings: [["my pfp heard this song", "watch"], ["don't tap my profile picture", "you woke him up"], ["he's just a pfp", "until the chorus"], ["i drew him", "he learned the lyrics"], ["pov you're my pfp", "and this comes on"], ["he has one job", "sit still"], ["wait for the drop", "he can't"], ["my profile picture", "has main character energy"], ["press play", "and don't blink"]],
   endings: ["ok back to being a pfp", "which song next", "he's asleep again", "shh, act normal", "send this to your pfp", "same circle tomorrow", "tag who should be next"],

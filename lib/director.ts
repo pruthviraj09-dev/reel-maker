@@ -4,6 +4,8 @@ import type { Singing } from "./lyrics.ts";
 import type { Acts } from "./cast.ts";
 import type { Host } from "./host.ts";
 import type { Slide } from "./photos.ts";
+import type { Chat } from "./chat.ts";
+import type { Verse } from "./verse.ts";
 import { THEME, type ThemeId } from "./themes.ts";
 import type { Song } from "./song.ts";
 import type { Tune } from "./tune.ts";
@@ -17,7 +19,8 @@ export type Stop = { start: number; end: number; from: number; to: number };
 export type Text = { hidden?: boolean; cue?: number; wordStarts?: number[]; role: "first" | "second" | "ending" | "link" | "lyric" | "caption"; text: string; start: number; end: number; style: "type" | "rise" | "slam" | "window";
   /** Height on screen, from 0 at the top to 1. */
   y: number;
-  /** For sung lines: how they arrive, and the time between words. */
+  /** For sung lines: which line of the lyrics it is, how it arrives, and the time between words. */
+  nth?: number;
   how?: Singing; gap?: number;
   /** Drawn as part of the scene, behind the character, instead of on top of the picture. */
   world?: boolean;
@@ -38,6 +41,8 @@ export type Plan = {
   slides?: Slide[]; from?: number;
   /** For character reels: who does what, where. */
   acts?: Acts;
+  /** For reels made only of words: moving lyrics, or a chat. */
+  board?: Verse | Chat;
   /** For website reels with a character walking through them. */
   host?: Host;
   /** A theme brings its own opening and ending. `heading` and `tint` are for its cover and captions. */
@@ -139,7 +144,7 @@ export function direct(film: Film, song: Song, cut: CutId, words: Words, moved: 
 
 /** Which filmed frame is on screen at a moment of the reel, and how many film frames go by per reel frame. Null means black. */
 export function frameAt(plan: Plan, t: number): { frame: number; speed: number } | null {
-  if (plan.acts) return t < plan.duration - plan.blackout ? { frame: 0, speed: 1 } : null;
+  if (plan.acts || plan.board) return t < plan.duration - plan.blackout ? { frame: 0, speed: 1 } : null;
   if (plan.slides) { if (t < plan.from! - 1e-4 || t >= plan.duration - plan.blackout) return null; let i = 0; while (i < plan.slides.length - 1 && t >= plan.slides[i + 1].start) i++; const s = plan.slides[i]; return { frame: s.group ? s.group.photos[0] : s.photo, speed: 1 }; }
   const index = plan.shots.findIndex((s) => t >= s.start - 1e-4 && t < s.end - 1e-4); if (index < 0 || t >= plan.duration - plan.blackout) return null;
   const shot = plan.shots[index], K = shot.keys, calm = (x: number) => Math.min(Math.max(x / .7, 0), 1);

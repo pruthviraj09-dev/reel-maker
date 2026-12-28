@@ -43,7 +43,7 @@ export function withLyrics(plan: Plan, l: Lyrics, song: Song, calm?: (t: number)
     const start = Math.max(cue, plan.drop), end = Math.min(until, plan.endingAt);
     if (end <= start) return;
     const wordStarts = l.wordTimes?.[i]?.map(t => Math.max(0, t - l.times[i]));
-    texts.push({ role: "lyric", wordStarts, hidden: l.hidden, cue, text, start, end, style: "rise", y: calm ? calm((start + end) / 2) : high[i % high.length], how: l.how, gap: (until - cue) / text.split(/\s+/).length });
+    texts.push({ role: "lyric", nth: i, wordStarts, hidden: l.hidden, cue, text, start, end, style: "rise", y: calm ? calm((start + end) / 2) : high[i % high.length], how: l.how, gap: (until - cue) / text.split(/\s+/).length });
   });
   return { ...plan, texts: [...plan.texts, ...texts] };
 }

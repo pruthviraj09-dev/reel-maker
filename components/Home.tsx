@@ -3,9 +3,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { dropSong, keepSong } from "@/lib/keep";
+import { readChat, titleOf } from "@/lib/chat";
+import { linesOf, timed } from "@/lib/lyrics";
 import { dropped, pictures, sendCast, unreadable } from "@/lib/recruit";
 import { SITE_NAMES } from "@/lib/hooks";
-import { CAST_LENGTHS, DEFAULT_CAST_LENGTH, isActive, MOST_POSES, SITE_TYPES, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
+import { CAST_LENGTHS, DEFAULT_CAST_LENGTH, isActive, MOST_POSES, SITE_TYPES, type DrawnKind, type FilmSummary, type PhotoType, type SiteType } from "@/lib/types";
 import { MOST_PHOTOS, PHOTO_TYPES } from "@/lib/photos";
 import { isVideo } from "@/lib/clip";
 import { sendPhotos, unread } from "@/lib/negative";
@@ -14,8 +16,8 @@ import { progress, send, Strip } from "./Strip";
 export function Home() {
   const router = useRouter(), [films, setFilms] = useState<FilmSummary[] | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [url, setUrl] = useState(""), [type, setType] = useState<SiteType>("song"), [layout, setLayout] = useState("wide"), [click, setClick] = useState(""), [hide, setHide] = useState(""), [seconds, setSeconds] = useState("");
-  const [from, setFrom] = useState<"site" | "photos" | "cast">("site"), [about, setAbout] = useState<PhotoType>("moments"), [adding, setAdding] = useState<[number, number] | null>(null), [over, setOver] = useState(false), [ready, setReady] = useState("");
-  const [people, setPeople] = useState<{ file: File; url: string }[]>([]), [track, setTrack] = useState<File | null>(null), [lines, setLines] = useState("");
+  const [from, setFrom] = useState<"site" | "photos" | "cast" | DrawnKind>("site"), [about, setAbout] = useState<PhotoType>("moments"), [adding, setAdding] = useState<[number, number] | null>(null), [over, setOver] = useState(false), [ready, setReady] = useState("");
+  const [people, setPeople] = useState<{ file: File; url: string }[]>([]), [track, setTrack] = useState<File | null>(null), [lines, setLines] = useState(""), [talk, setTalk] = useState("");
   const [castLength, setCastLength] = useState<number>(DEFAULT_CAST_LENGTH);
   const load = useCallback(() => fetch("/api/films").then((r) => r.json()).then(setFilms).catch(() => setError("The app isn't answering. Is it still running?")), []);
   useEffect(() => { void load(); }, [load]);
@@ -48,16 +50,25 @@ export function Home() {
     } catch (e) { setError((e as Error).message); }
     setAdding(null);
   }
+  async function write(e: React.FormEvent) {
+    e.preventDefault(); if (busy || (from !== "lyrics" && from !== "chat")) return; const chat = from === "chat", said = readChat(talk);
+    if (chat ? !said.length : !linesOf(timed(lines) ?? { text: lines }).length) return setError(chat ? "Write the chat first, one message on each row." : "Add the lyrics first, one line on each row."); setBusy(true); setError("");
+    try {
+      const song = track?.name.replace(/\.[^.]+$/, ""), f = await send("/api/drawn", "POST", { kind: from, song, seconds: castLength, title: chat ? `Chat: ${titleOf({ title: "", msgs: said })}` : song });
+      if (track) await keepSong(f.id, track); try { localStorage.setItem(`dropcut:lines:${f.id}`, chat ? talk : lines); } catch { throw new Error("This browser won't keep the words. Allow it to store data for this page, then try again."); }
+      router.push(`/film/${f.id}`);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
   async function remove(f: FilmSummary) {
-    if (!confirm(`Delete ${f.photos ? "the photos in" : f.cast ? "the pictures in" : "the film of"} "${f.title}" and every reel saved from it? This can't be undone.`)) return;
-    try { await send(`/api/films/${f.id}`, "DELETE"); if (f.cast) await dropSong(f.id); await load(); } catch (e) { setError((e as Error).message); }
+    if (!confirm(`Delete ${f.photos ? "the photos in" : f.cast ? "the pictures in" : f.drawn ? "the words in" : "the film of"} "${f.title}" and every reel saved from it? This can't be undone.`)) return;
+    try { await send(`/api/films/${f.id}`, "DELETE"); if (f.cast || f.drawn) await dropSong(f.id); await load(); } catch (e) { setError((e as Error).message); }
   }
 
   return (
     <main className="home">
       <header className="top"><span className="mark">Dropcut</span></header>
       <div className="ask">
-      <div className="ways" role="group" aria-label="Make a reel from"><button aria-pressed={from === "site"} onClick={() => { setFrom("site"); setError(""); }}>From a website</button><button aria-pressed={from === "photos"} onClick={() => { setFrom("photos"); setError(""); }}>From photos</button><button aria-pressed={from === "cast"} onClick={() => { setFrom("cast"); setError(""); }}>From my character</button></div>
+      <div className="ways" role="group" aria-label="Make a reel from"><button aria-pressed={from === "site"} onClick={() => { setFrom("site"); setError(""); }}>From a website</button><button aria-pressed={from === "photos"} onClick={() => { setFrom("photos"); setError(""); }}>From photos</button><button aria-pressed={from === "cast"} onClick={() => { setFrom("cast"); setError(""); }}>From my character</button><button aria-pressed={from === "lyrics"} onClick={() => { setFrom("lyrics"); setError(""); }}>From lyrics</button><button aria-pressed={from === "chat"} onClick={() => { setFrom("chat"); setError(""); }}>From a chat</button></div>
       {from === "cast" ? <form key="cast" className="paste" onSubmit={perform}>
         <h1 className="big">Your pfp acts out the song.</h1>
         <div className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); void dropped(e.dataTransfer.items).then(meet, () => meet([])); }}>
@@ -72,6 +83,14 @@ export function Home() {
         <label className="linebox"><b>Reel length</b><select value={castLength} onChange={(e) => setCastLength(Number(e.target.value))} disabled={!!adding}>{CAST_LENGTHS.map((length) => <option key={length} value={length}>{length === 60 ? "1 minute" : `${length} seconds`}</option>)}</select></label>
         {error && <p className="bad" role="alert">{error} {ready && <Link href={`/film/${ready}`}>Carry on with the rest</Link>}</p>}
         <button className="go wide" disabled={!!adding}>{adding ? "Getting them ready" : "Make the reel"}</button>
+      </form> : from === "lyrics" || from === "chat" ? <form key={from} className="paste" onSubmit={write}>
+        <h1 className="big">{from === "chat" ? "Tell a story in texts." : "Just the words, moving."}</h1>
+        {from === "chat" ? <label className="linebox"><b>Chat</b><textarea rows={9} value={talk} disabled={busy} onChange={(e) => setTalk(e.target.value)} placeholder={"[Tuesday, 2:14 AM]\nMaya: are you up\nMe: no\nMaya: ...\nMaya: come outside"} /><span className="hint">One message on each row. &ldquo;Me&rdquo; is you, square brackets make a note in the middle, and three dots show somebody typing and stopping.</span></label>
+        : <label className="linebox"><b>Lyrics</b><textarea rows={8} value={lines} disabled={busy} onChange={(e) => setLines(e.target.value)} placeholder={"One line on each row.\nEnglish, Hindi or Hinglish."} /></label>}
+        <div className="songbox"><b>Song</b><label className="plain file">{track ? "Change the song" : "Choose a song or video"}<input type="file" accept="audio/*,video/*,.mov,.mkv" disabled={busy} onChange={(e) => { setTrack(e.target.files?.[0] ?? track); e.target.value = ""; }} /></label><p className="hint">{track ? track.name : "MP3, MP4 or similar. Without one, a built-in track plays."}</p></div>
+        {from === "lyrics" && <label className="linebox"><b>Reel length</b><select value={castLength} onChange={(e) => setCastLength(Number(e.target.value))} disabled={busy}>{CAST_LENGTHS.map((length) => <option key={length} value={length}>{length === 60 ? "1 minute" : `${length} seconds`}</option>)}</select></label>}
+        {error && <p className="bad" role="alert">{error}</p>}
+        <button className="go wide" disabled={busy}>{busy ? "Getting it ready" : "Make the reel"}</button>
       </form> : from === "photos" ? <>
         <h1 className="big">Drop in photos. Get a reel.</h1>
         <label className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); void choose([...e.dataTransfer.files]); }}>
@@ -99,7 +118,7 @@ export function Home() {
       </div>
       {films && films.length > 0 && <section className="shelf" aria-label="Your films">
         {films.map((f) => <article key={f.id}>
-          <div className="edge"><Link href={`/film/${f.id}`}>{f.title}</Link><span>{f.cast ? "A character" : f.photos ? PHOTO_TYPES.find(([id]) => id === f.about)?.[1] : SITE_NAMES[f.type]}</span><span className="grow">{f.cast ? `${f.frames} ${f.frames === 1 ? "picture" : "pictures"}` : f.photos ? `${f.frames} ${f.frames === 1 ? "photo" : "photos"}` : f.status === "done" ? `${Math.round(f.frames / 30)} seconds` : progress(f)}</span>{!isActive(f) && <button onClick={() => remove(f)} aria-label={`Delete ${f.title}`}>Delete</button>}</div>
+          <div className="edge"><Link href={`/film/${f.id}`}>{f.title}</Link><span>{f.drawn ? (f.drawn === "chat" ? "A chat" : "Lyrics") : f.cast ? "A character" : f.photos ? PHOTO_TYPES.find(([id]) => id === f.about)?.[1] : SITE_NAMES[f.type]}</span><span className="grow">{f.drawn ? f.song ?? "Built-in track" : f.cast ? `${f.frames} ${f.frames === 1 ? "picture" : "pictures"}` : f.photos ? `${f.frames} ${f.frames === 1 ? "photo" : "photos"}` : f.status === "done" ? `${Math.round(f.frames / 30)} seconds` : progress(f)}</span>{!isActive(f) && <button onClick={() => remove(f)} aria-label={`Delete ${f.title}`}>Delete</button>}</div>
           <Link href={`/film/${f.id}`} tabIndex={-1} aria-hidden="true"><Strip film={f} count={14} /></Link>
         </article>)}
       </section>}
